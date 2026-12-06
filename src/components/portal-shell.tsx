@@ -1,0 +1,31 @@
+import type { AuthStatusResponse } from "@/components/booking-dashboard";
+import { UnifiedDashboard } from "@/components/unified-dashboard";
+import type { BookingQueueItem, LiveKimsengTransaction } from "@/types/booking";
+import type {
+  BookMeBusAuthStatus,
+  BookMeBusQueueItem,
+  LiveBookMeBusTransaction,
+} from "@/types/bookmebus";
+
+interface PortalShellProps {
+  kimsengProps: {
+    initialBookings: BookingQueueItem[];
+    initialAuthStatus: AuthStatusResponse;
+    initialTransactions: LiveKimsengTransaction[];
+    initialTotalTransactionsCount: number;
+    initialHiddenTransactionsCount: number;
+    initialTransactionsError: string | null;
+  };
+  bookMeBusProps: {
+    initialBookings: BookMeBusQueueItem[];
+    initialAuthStatus: BookMeBusAuthStatus;
+    initialTransactions: LiveBookMeBusTransaction[];
+    initialTotalTransactionsCount: number;
+    initialHiddenTransactionsCount: number;
+    initialTransactionsError: string | null;
+  };
+}
+
+export function PortalShell({ kimsengProps, bookMeBusProps }: PortalShellProps) {
+  return <UnifiedDashboard kimsengProps={kimsengProps} bookMeBusProps={bookMeBusProps} />;
+}
