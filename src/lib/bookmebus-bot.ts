@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 import {
   BOOKMEBUS_BASE_URL,
   BOOKMEBUS_FALLBACK_CAMBODIA_E164,
@@ -1035,7 +1035,14 @@ async function getWarmVisualPage(): Promise<Page> {
   if (existing && !existing.page.isClosed()) {
     return existing.page;
   }
+  if (process.env.VERCEL === "1") {
+    throw new Error(
+      "Show Browser Window mode is not available on Vercel Serverless. Uncheck 'Show Browser Window' to use fast REST API mode."
+    );
+  }
   await fs.mkdir(BMB_USER_DATA_DIR, { recursive: true });
+  const playwrightModule = "playwright";
+  const { chromium } = (await import(playwrightModule)) as typeof import("playwright");
   const context = await chromium.launchPersistentContext(BMB_USER_DATA_DIR, {
     headless: false,
     viewport: { width: 1360, height: 900 },

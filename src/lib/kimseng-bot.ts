@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
+import type { BrowserContext, Locator, Page } from "playwright";
 import { KIMSENG_BASE_URL, getLocationName } from "@/constants/routes";
 import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
 import { normalizeDepartureTime } from "@/lib/parser";
@@ -999,7 +999,14 @@ async function executeViaDirectApi(
 }
 
 async function launchPersistentBrowser(headless: boolean): Promise<BrowserContext> {
+  if (process.env.VERCEL === "1") {
+    throw new Error(
+      "Show Browser Window mode is not available on Vercel Serverless. Uncheck 'Show Browser Window' to use fast REST API mode."
+    );
+  }
   await fs.mkdir(USER_DATA_DIR, { recursive: true });
+  const playwrightModule = "playwright";
+  const { chromium } = (await import(playwrightModule)) as typeof import("playwright");
   return chromium.launchPersistentContext(USER_DATA_DIR, {
     headless,
     viewport: { width: 1360, height: 900 },
