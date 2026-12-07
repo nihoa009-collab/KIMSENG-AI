@@ -200,6 +200,7 @@ function parseSingleBookMeBusBlock(block: string): ParsedBookMeBusBooking | null
   let timeRaw = "";
   let seatRaw = "";
   let byRaw = "";
+  let channelRaw = "";
   let telRaw = "";
 
   for (const line of lines) {
@@ -213,6 +214,7 @@ function parseSingleBookMeBusBlock(block: string): ParsedBookMeBusBooking | null
     else if (key === "departure") departureRaw = val;
     else if (key === "time") timeRaw = val;
     else if (key === "seat number" || key === "seats") seatRaw = val;
+    else if (key === "channel") channelRaw = val;
     else if (key === "by") byRaw = val;
     else if (key === "tel" || key === "phone" || key === "mobile") telRaw = val;
   }
@@ -237,10 +239,11 @@ function parseSingleBookMeBusBlock(block: string): ParsedBookMeBusBooking | null
   const departureTime = normalizeDepartureTime(timeRaw);
   const seats = parseBookMeBusSeats(seatRaw);
 
-  const agency = resolveBookMeBusAgency(byRaw, telRaw);
+  const agency = resolveBookMeBusAgency(byRaw, telRaw, channelRaw);
   const agencyId = agency?.id ?? null;
   const agencyName = agency?.name ?? "";
-  const description = [agencyName, ticketId].filter(Boolean).join(" ").trim();
+  const descriptionPrefix = agency?.id === 8135 ? "WEB" : agencyName;
+  const description = [descriptionPrefix, ticketId].filter(Boolean).join(" ").trim();
 
   const phoneInfo = classifyPhone(telRaw);
   const warnings: string[] = [];

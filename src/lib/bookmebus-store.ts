@@ -7,6 +7,17 @@ import {
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
 import { buildBookMeBusSellTicketsUrl, classifyPhone } from "@/lib/bookmebus-parser";
+import {
+  MAX_HIDDEN_TX_IDS,
+  deleteAppState,
+  ensureDbSchema,
+  getAppState,
+  getSql,
+  isDatabaseConfigured,
+  parseJsonColumn,
+  scheduleAutoPruneIfNeeded,
+  setAppState,
+} from "@/lib/db";
 import type {
   BookMeBusQueueItem,
   LiveBookMeBusTransaction,
@@ -87,11 +98,31 @@ async function writeStoreUnlocked(items: BookMeBusQueueItem[]): Promise<void> {
   await fs.rename(tempPath, BMB_STORE_PATH);
 }
 
-export async function listBookMeBusBookings(): Promise<BookMeBusQueueItem[]> {
+const BMB_TX_CLEAR_STATE_KEY = "bookmebus_tx_clear";
+
+export async function listBookMeBusBookings(limit = 100): Promise<BookMeBusQueueItem[]> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`
+      SELECT payload
+      FROM ks_bookmebus_bookings
+      ORDER BY created_at DESC
+      LIMIT ${limit}
+    `;
+    return rows.map((row) => parseJsonColumn<BookMeBusQueueItem>(row.payload));
+  }
   return withLock(() => readStoreUnlocked());
 }
 
 export async function getBookMeBusBookingById(id: string): Promise<BookMeBusQueueItem | null> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`SELECT payload FROM ks_bookmebus_bookings WHERE id = ${id} LIMIT 1`;
+    if (rows.length === 0) return null;
+    return parseJsonColumn<BookMeBusQueueItem>(rows[0].payload);
+  }
   return withLock(async () => {
     const items = await readStoreUnlocked();
     return items.find((item) => item.id === id) ?? null;
@@ -101,23 +132,36 @@ export async function getBookMeBusBookingById(id: string): Promise<BookMeBusQueu
 export async function addBookMeBusBookings(
   parsedList: ParsedBookMeBusBooking[]
 ): Promise<BookMeBusQueueItem[]> {
+  const now = new Date().toISOString();
+  const added: BookMeBusQueueItem[] = parsedList.map((parsed) => ({
+    ...parsed,
+    id: crypto.randomUUID(),
+    status: "queued",
+    createdAt: now,
+    updatedAt: now,
+    targetUrl: buildBookMeBusSellTicketsUrl(
+      parsed.bookmebusDate,
+      parsed.fromId,
+      parsed.toId
+    ),
+  }));
+
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    for (const item of added) {
+      const payload = JSON.stringify(item);
+      await sql`
+        INSERT INTO ks_bookmebus_bookings (id, status, created_at, updated_at, payload)
+        VALUES (${item.id}, ${item.status}, ${item.createdAt}::timestamptz, ${item.updatedAt}::timestamptz, ${payload}::jsonb)
+      `;
+    }
+    scheduleAutoPruneIfNeeded();
+    return added;
+  }
+
   return withLock(async () => {
     const existing = await readStoreUnlocked();
-    const now = new Date().toISOString();
-
-    const added: BookMeBusQueueItem[] = parsedList.map((parsed) => ({
-      ...parsed,
-      id: crypto.randomUUID(),
-      status: "queued",
-      createdAt: now,
-      updatedAt: now,
-      targetUrl: buildBookMeBusSellTicketsUrl(
-        parsed.bookmebusDate,
-        parsed.fromId,
-        parsed.toId
-      ),
-    }));
-
     await writeStoreUnlocked([...added, ...existing]);
     return added;
   });
@@ -143,88 +187,112 @@ export type BookMeBusPatch = Partial<
   >
 >;
 
+function applyBookMeBusPatch(
+  current: BookMeBusQueueItem,
+  patch: BookMeBusPatch
+): BookMeBusQueueItem {
+  const hasFieldEdit =
+    patch.fromId !== undefined ||
+    patch.toId !== undefined ||
+    patch.bookmebusDate !== undefined ||
+    patch.departureTime !== undefined ||
+    patch.seats !== undefined ||
+    patch.agencyId !== undefined ||
+    patch.description !== undefined ||
+    patch.phoneRaw !== undefined;
+
+  const fromId = patch.fromId !== undefined ? patch.fromId : current.fromId;
+  const toId = patch.toId !== undefined ? patch.toId : current.toId;
+  const fromRaw = patch.fromId !== undefined ? getBookMeBusLocationName(fromId) : current.fromRaw;
+  const toRaw = patch.toId !== undefined ? getBookMeBusLocationName(toId) : current.toRaw;
+  const bookmebusDate =
+    patch.bookmebusDate !== undefined ? patch.bookmebusDate.trim() : current.bookmebusDate;
+  const dmy = bookmebusDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const isoDate = dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : current.isoDate;
+  const departureTime =
+    patch.departureTime !== undefined ? patch.departureTime.trim() : current.departureTime;
+  const seats = patch.seats !== undefined ? patch.seats : current.seats;
+  const agencyId = patch.agencyId !== undefined ? patch.agencyId : current.agencyId;
+  const agencyName =
+    patch.agencyId !== undefined ? getBookMeBusAgencyName(agencyId) : current.agencyName;
+  const description =
+    patch.description !== undefined ? patch.description.trim() : current.description;
+  const phoneRaw = patch.phoneRaw !== undefined ? patch.phoneRaw.trim() : current.phoneRaw;
+  const phoneInfo = classifyPhone(phoneRaw);
+
+  return {
+    ...current,
+    ...patch,
+    fromId,
+    toId,
+    fromRaw,
+    toRaw,
+    bookmebusDate,
+    isoDate,
+    departureTime,
+    seats,
+    agencyId,
+    agencyName,
+    description,
+    phoneRaw,
+    normalizedPhone: phoneInfo.originalFormatted,
+    isForeignPhone: phoneRaw ? phoneInfo.isForeign : false,
+    targetUrl: buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId),
+    warnings: hasFieldEdit
+      ? buildBookMeBusWarnings({
+          fromId,
+          fromRaw,
+          toId,
+          toRaw,
+          bookmebusDate,
+          departureTime,
+          seats,
+          agencyId,
+          byRaw: current.byRaw,
+        })
+      : current.warnings,
+    status: patch.status ?? (hasFieldEdit ? "queued" : current.status),
+    statusMessage:
+      hasFieldEdit && patch.statusMessage === undefined
+        ? undefined
+        : (patch.statusMessage ?? current.statusMessage),
+    durationMs:
+      hasFieldEdit && patch.durationMs === undefined
+        ? undefined
+        : (patch.durationMs ?? current.durationMs),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export async function updateBookMeBusBooking(
   id: string,
   patch: BookMeBusPatch
 ): Promise<BookMeBusQueueItem | null> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`SELECT payload FROM ks_bookmebus_bookings WHERE id = ${id} LIMIT 1`;
+    if (rows.length === 0) return null;
+
+    const current = parseJsonColumn<BookMeBusQueueItem>(rows[0].payload);
+    const updated = applyBookMeBusPatch(current, patch);
+    const payload = JSON.stringify(updated);
+    await sql`
+      UPDATE ks_bookmebus_bookings
+      SET status = ${updated.status},
+          updated_at = ${updated.updatedAt}::timestamptz,
+          payload = ${payload}::jsonb
+      WHERE id = ${id}
+    `;
+    return updated;
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const index = items.findIndex((item) => item.id === id);
     if (index === -1) return null;
 
-    const current = items[index];
-    const hasFieldEdit =
-      patch.fromId !== undefined ||
-      patch.toId !== undefined ||
-      patch.bookmebusDate !== undefined ||
-      patch.departureTime !== undefined ||
-      patch.seats !== undefined ||
-      patch.agencyId !== undefined ||
-      patch.description !== undefined ||
-      patch.phoneRaw !== undefined;
-
-    const fromId = patch.fromId !== undefined ? patch.fromId : current.fromId;
-    const toId = patch.toId !== undefined ? patch.toId : current.toId;
-    const fromRaw = patch.fromId !== undefined ? getBookMeBusLocationName(fromId) : current.fromRaw;
-    const toRaw = patch.toId !== undefined ? getBookMeBusLocationName(toId) : current.toRaw;
-    const bookmebusDate =
-      patch.bookmebusDate !== undefined ? patch.bookmebusDate.trim() : current.bookmebusDate;
-    const dmy = bookmebusDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    const isoDate = dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : current.isoDate;
-    const departureTime =
-      patch.departureTime !== undefined ? patch.departureTime.trim() : current.departureTime;
-    const seats = patch.seats !== undefined ? patch.seats : current.seats;
-    const agencyId = patch.agencyId !== undefined ? patch.agencyId : current.agencyId;
-    const agencyName =
-      patch.agencyId !== undefined ? getBookMeBusAgencyName(agencyId) : current.agencyName;
-    const description =
-      patch.description !== undefined ? patch.description.trim() : current.description;
-    const phoneRaw = patch.phoneRaw !== undefined ? patch.phoneRaw.trim() : current.phoneRaw;
-    const phoneInfo = classifyPhone(phoneRaw);
-
-    const updated: BookMeBusQueueItem = {
-      ...current,
-      ...patch,
-      fromId,
-      toId,
-      fromRaw,
-      toRaw,
-      bookmebusDate,
-      isoDate,
-      departureTime,
-      seats,
-      agencyId,
-      agencyName,
-      description,
-      phoneRaw,
-      normalizedPhone: phoneInfo.originalFormatted,
-      isForeignPhone: phoneRaw ? phoneInfo.isForeign : false,
-      targetUrl: buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId),
-      warnings: hasFieldEdit
-        ? buildBookMeBusWarnings({
-            fromId,
-            fromRaw,
-            toId,
-            toRaw,
-            bookmebusDate,
-            departureTime,
-            seats,
-            agencyId,
-            byRaw: current.byRaw,
-          })
-        : current.warnings,
-      status: patch.status ?? (hasFieldEdit ? "queued" : current.status),
-      statusMessage:
-        hasFieldEdit && patch.statusMessage === undefined
-          ? undefined
-          : (patch.statusMessage ?? current.statusMessage),
-      durationMs:
-        hasFieldEdit && patch.durationMs === undefined
-          ? undefined
-          : (patch.durationMs ?? current.durationMs),
-      updatedAt: new Date().toISOString(),
-    };
-
+    const updated = applyBookMeBusPatch(items[index], patch);
     items[index] = updated;
     await writeStoreUnlocked(items);
     return updated;
@@ -232,6 +300,13 @@ export async function updateBookMeBusBooking(
 }
 
 export async function deleteBookMeBusBooking(id: string): Promise<boolean> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`DELETE FROM ks_bookmebus_bookings WHERE id = ${id} RETURNING id`;
+    return rows.length > 0;
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const next = items.filter((item) => item.id !== id);
@@ -242,6 +317,18 @@ export async function deleteBookMeBusBooking(id: string): Promise<boolean> {
 }
 
 export async function clearCompletedBookMeBusBookings(): Promise<number> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`
+      WITH deleted AS (
+        DELETE FROM ks_bookmebus_bookings WHERE status = 'booked' RETURNING id
+      )
+      SELECT COUNT(*)::int AS count FROM deleted
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const next = items.filter((item) => item.status !== "booked");
@@ -254,6 +341,18 @@ export async function clearCompletedBookMeBusBookings(): Promise<number> {
 }
 
 export async function clearAllBookMeBusBookings(): Promise<number> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`
+      WITH deleted AS (
+        DELETE FROM ks_bookmebus_bookings RETURNING id
+      )
+      SELECT COUNT(*)::int AS count FROM deleted
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const removed = items.length;
@@ -268,33 +367,53 @@ export interface BookMeBusTxClearState {
   hiddenReservationNos: string[];
 }
 
+function sanitizeBmbTxClearState(
+  parsed: Partial<BookMeBusTxClearState> | null
+): BookMeBusTxClearState {
+  return {
+    hiddenReservationNos: Array.isArray(parsed?.hiddenReservationNos)
+      ? parsed.hiddenReservationNos.map((n) => String(n))
+      : [],
+  };
+}
+
 async function readTxClearUnlocked(): Promise<BookMeBusTxClearState> {
   try {
     const raw = await fs.readFile(BMB_TX_CLEAR_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<BookMeBusTxClearState>;
-    return {
-      hiddenReservationNos: Array.isArray(parsed.hiddenReservationNos)
-        ? parsed.hiddenReservationNos.map((n) => String(n))
-        : [],
-    };
+    return sanitizeBmbTxClearState(JSON.parse(raw) as Partial<BookMeBusTxClearState>);
   } catch {
     return { hiddenReservationNos: [] };
   }
 }
 
 export async function getBookMeBusTxClearState(): Promise<BookMeBusTxClearState> {
+  if (isDatabaseConfigured()) {
+    const stored = await getAppState<Partial<BookMeBusTxClearState>>(BMB_TX_CLEAR_STATE_KEY);
+    return sanitizeBmbTxClearState(stored);
+  }
   return withLock(() => readTxClearUnlocked());
 }
 
 export async function clearBookMeBusTxHistory(
   reservationNos: string[]
 ): Promise<BookMeBusTxClearState> {
+  if (isDatabaseConfigured()) {
+    const prev = await getBookMeBusTxClearState();
+    const nextState: BookMeBusTxClearState = {
+      hiddenReservationNos: Array.from(
+        new Set([...prev.hiddenReservationNos, ...reservationNos.map((n) => String(n))])
+      ).slice(-MAX_HIDDEN_TX_IDS),
+    };
+    await setAppState(BMB_TX_CLEAR_STATE_KEY, nextState);
+    return nextState;
+  }
+
   return withLock(async () => {
     const prev = await readTxClearUnlocked();
     const nextState: BookMeBusTxClearState = {
       hiddenReservationNos: Array.from(
         new Set([...prev.hiddenReservationNos, ...reservationNos.map((n) => String(n))])
-      ),
+      ).slice(-MAX_HIDDEN_TX_IDS),
     };
     await fs.mkdir(DATA_DIR, { recursive: true });
     const tempPath = `${BMB_TX_CLEAR_PATH}.tmp`;
@@ -305,6 +424,10 @@ export async function clearBookMeBusTxHistory(
 }
 
 export async function restoreBookMeBusTxHistory(): Promise<void> {
+  if (isDatabaseConfigured()) {
+    await deleteAppState(BMB_TX_CLEAR_STATE_KEY);
+    return;
+  }
   return withLock(async () => {
     await fs.rm(BMB_TX_CLEAR_PATH, { force: true }).catch(() => undefined);
   });

@@ -4,10 +4,12 @@ import { useCallback, useMemo, useState } from "react";
 import { BookingCard } from "@/components/booking-card";
 import { BookMeBusCard } from "@/components/bookmebus-card";
 import { BookMeBusTransactionList } from "@/components/bookmebus-transaction-list";
+import { DriverPrintModal } from "@/components/driver-print-modal";
 import { TransactionList } from "@/components/transaction-list";
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
 import { BOOKMEBUS_BASE_URL } from "@/constants/bookmebus";
 import { KIMSENG_BASE_URL } from "@/constants/routes";
+import type { DatabaseStorageStats, PruneDatabaseResult } from "@/lib/db";
 import { detectInputSummary } from "@/lib/input-detector";
 import { cn } from "@/lib/utils";
 import type { BookingQueueItem, LiveKimsengTransaction } from "@/types/booking";
@@ -37,13 +39,18 @@ export interface UnifiedDashboardProps {
     initialHiddenTransactionsCount: number;
     initialTransactionsError: string | null;
   };
+  initialDbStats?: DatabaseStorageStats;
 }
 
 type MergedQueueEntry =
   | { portal: "kimseng"; item: BookingQueueItem }
   | { portal: "bookmebus"; item: BookMeBusQueueItem };
 
-export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashboardProps) {
+export function UnifiedDashboard({
+  kimsengProps,
+  bookMeBusProps,
+  initialDbStats,
+}: UnifiedDashboardProps) {
   const [rawText, setRawText] = useState("");
   const [dryRun, setDryRun] = useState(false);
   const [showBrowser, setShowBrowser] = useState(false);
@@ -84,6 +91,10 @@ export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashbo
   const [confirmClearQueue, setConfirmClearQueue] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
+  const [printTarget, setPrintTarget] = useState<{ id: string; label?: string } | null>(null);
+  const [quickPrintNo, setQuickPrintNo] = useState("");
+  const [dbStats, setDbStats] = useState<DatabaseStorageStats | undefined>(initialDbStats);
+  const [isPruningDb, setIsPruningDb] = useState(false);
 
   // Kimseng login modal
   const [showKsLoginModal, setShowKsLoginModal] = useState(false);
@@ -904,6 +915,42 @@ export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashbo
     }
   };
 
+  const handlePruneDb = async () => {
+    setBannerError(null);
+    setBannerInfo(null);
+    setIsPruningDb(true);
+    try {
+      const res = await fetch("/api/db/maintenance", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        result?: PruneDatabaseResult;
+        stats?: DatabaseStorageStats;
+      };
+      const nextStats = data.stats ?? data.result?.stats ?? undefined;
+      if (nextStats) setDbStats(nextStats);
+      await reloadQueues();
+
+      const deletedTotal =
+        (data.result?.deletedKimseng ?? 0) + (data.result?.deletedBookMeBus ?? 0);
+      const mb = nextStats ? (nextStats.usedBytes / (1024 * 1024)).toFixed(1) : "?";
+      setBannerInfo(
+        deletedTotal > 0
+          ? `Pruned ${deletedTotal} old finished booking(s). Neon DB: ${mb} MB / 500 MB.`
+          : `Neon DB is already clean (${mb} MB / 500 MB).`
+      );
+    } catch (error) {
+      setBannerError(
+        error instanceof Error ? error.message : "Failed to prune Neon database."
+      );
+    } finally {
+      setIsPruningDb(false);
+    }
+  };
+
   const executeButtonClass = dryRun
     ? "bg-teal-600 hover:bg-teal-700"
     : detectedSummary.kimsengChunks.length === 0 && detectedSummary.bookmebusChunks.length > 0
@@ -1011,6 +1058,40 @@ export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashbo
                 {bmbAuth.hasSavedSession ? "Switch" : "Login"}
               </button>
             </div>
+
+            {/* Neon DB Storage Meter + Manual Prune */}
+            {dbStats?.configured && (
+              <div
+                title={`Kimseng rows: ${dbStats.kimsengRows} | BookMeBus rows: ${dbStats.bookmebusRows} | Auto-prune: 14d / 200 rows (emergency guard at 75%)`}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"
+              >
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full",
+                    dbStats.usagePercent >= 75
+                      ? "bg-rose-500"
+                      : dbStats.usagePercent >= 60
+                        ? "bg-amber-500"
+                        : "bg-emerald-500"
+                  )}
+                />
+                <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                  Neon DB:{" "}
+                  <span className="font-mono font-semibold">
+                    {(dbStats.usedBytes / (1024 * 1024)).toFixed(1)} MB
+                  </span>
+                  <span className="text-slate-400"> / 500 MB</span>
+                </span>
+                <button
+                  type="button"
+                  disabled={isPruningDb || isAnyAutomationBusy}
+                  onClick={() => void handlePruneDb()}
+                  className="ml-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  {isPruningDb ? "Pruning..." : "Prune"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
@@ -1214,6 +1295,30 @@ export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashbo
 
                   {rightPanelTab === "bookmebus_live" && (
                     <>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = quickPrintNo.trim();
+                          if (!trimmed) return;
+                          setPrintTarget({ id: trimmed, label: trimmed });
+                        }}
+                        className="flex items-center gap-1"
+                      >
+                        <input
+                          type="text"
+                          value={quickPrintNo}
+                          onChange={(e) => setQuickPrintNo(e.target.value)}
+                          placeholder="Print R-..."
+                          className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!quickPrintNo.trim()}
+                          className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-40 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
+                        >
+                          Print 80mm
+                        </button>
+                      </form>
                       {bmbTx.length > 0 && (
                         <button
                           type="button"
@@ -1283,6 +1388,12 @@ export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashbo
                     isConnected={bmbAuth.hasSavedSession || bmbAuth.hasSavedCredentials}
                     onOpenLogin={openBmbLoginModal}
                     onRestoreAll={() => void handleRestoreBmbTx()}
+                    onPrintReservation={(tx) =>
+                      setPrintTarget({
+                        id: tx.obfuscatedId || tx.reservationNo,
+                        label: tx.reservationNo,
+                      })
+                    }
                   />
                 </div>
               )}
@@ -1659,6 +1770,12 @@ export function UnifiedDashboard({ kimsengProps, bookMeBusProps }: UnifiedDashbo
           </div>
         </div>
       )}
+
+      <DriverPrintModal
+        targetId={printTarget?.id ?? null}
+        reservationLabel={printTarget?.label}
+        onClose={() => setPrintTarget(null)}
+      />
     </div>
   );
 }

@@ -9,6 +9,8 @@ import {
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
 import { buildBookMeBusSellTicketsUrl, classifyPhone } from "@/lib/bookmebus-parser";
+import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
+import { extractDriverPrintInfo, type BookMeBusPrintData } from "@/lib/driver-print";
 import { normalizeDepartureTime } from "@/lib/parser";
 import type { BookingStatus, ExecutionOptions } from "@/types/booking";
 import type {
@@ -23,6 +25,9 @@ const AUTH_DIR = path.join(BASE_RUNTIME_DIR, ".playwright-auth");
 const BMB_USER_DATA_DIR = path.join(AUTH_DIR, "bookmebus-user-data");
 const BMB_SESSION_PATH = path.join(AUTH_DIR, "bookmebus-session.json");
 const BMB_CREDENTIALS_PATH = path.join(AUTH_DIR, "bookmebus-credentials.json");
+
+const DB_BMB_SESSION_KEY = "bookmebus_session";
+const DB_BMB_CREDENTIALS_KEY = "bookmebus_credentials";
 
 interface BookMeBusSessionData {
   cookies: Record<string, string>;
@@ -98,21 +103,68 @@ function extractCsrfFromHtml(html: string): string {
 }
 
 async function saveSession(session: BookMeBusSessionData): Promise<void> {
+  if (isDatabaseConfigured()) {
+    await setAppState(DB_BMB_SESSION_KEY, session);
+    return;
+  }
   await fs.mkdir(AUTH_DIR, { recursive: true });
   await fs.writeFile(BMB_SESSION_PATH, JSON.stringify(session, null, 2), "utf8");
 }
 
+function sanitizeBmbSession(
+  parsed: Partial<BookMeBusSessionData> | null
+): BookMeBusSessionData | null {
+  if (parsed?.cookies && Object.keys(parsed.cookies).length > 0) {
+    return {
+      cookies: parsed.cookies,
+      csrfToken: parsed.csrfToken ?? "",
+      username: parsed.username ?? "",
+      savedAt: parsed.savedAt ?? "",
+    };
+  }
+  return null;
+}
+
 async function readSession(): Promise<BookMeBusSessionData | null> {
+  if (isDatabaseConfigured()) {
+    try {
+      const parsed = await getAppState<Partial<BookMeBusSessionData>>(DB_BMB_SESSION_KEY);
+      return sanitizeBmbSession(parsed);
+    } catch {
+      return null;
+    }
+  }
   try {
     const raw = await fs.readFile(BMB_SESSION_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<BookMeBusSessionData>;
-    if (parsed.cookies && Object.keys(parsed.cookies).length > 0) {
-      return {
-        cookies: parsed.cookies,
-        csrfToken: parsed.csrfToken ?? "",
-        username: parsed.username ?? "",
-        savedAt: parsed.savedAt ?? "",
-      };
+    return sanitizeBmbSession(JSON.parse(raw) as Partial<BookMeBusSessionData>);
+  } catch {
+    return null;
+  }
+}
+
+async function readSavedBookMeBusCredentialsOnly(): Promise<{
+  username: string;
+  password: string;
+} | null> {
+  if (isDatabaseConfigured()) {
+    try {
+      const parsed = await getAppState<{ username?: string; password?: string }>(
+        DB_BMB_CREDENTIALS_KEY
+      );
+      if (parsed?.username?.trim() && parsed.password) {
+        return { username: parsed.username.trim(), password: parsed.password };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  try {
+    const raw = await fs.readFile(BMB_CREDENTIALS_PATH, "utf8");
+    const parsed = JSON.parse(raw) as { username?: string; password?: string };
+    if (parsed.username?.trim() && parsed.password) {
+      return { username: parsed.username.trim(), password: parsed.password };
     }
   } catch {
     return null;
@@ -124,15 +176,8 @@ export async function readStoredBookMeBusCredentials(): Promise<{
   username: string;
   password: string;
 } | null> {
-  try {
-    const raw = await fs.readFile(BMB_CREDENTIALS_PATH, "utf8");
-    const parsed = JSON.parse(raw) as { username?: string; password?: string };
-    if (parsed.username?.trim() && parsed.password) {
-      return { username: parsed.username.trim(), password: parsed.password };
-    }
-  } catch {
-    // Fallback to env
-  }
+  const saved = await readSavedBookMeBusCredentialsOnly();
+  if (saved) return saved;
 
   const envUser = process.env.BOOKMEBUS_USERNAME?.trim();
   const envPass = process.env.BOOKMEBUS_PASSWORD?.trim();
@@ -280,18 +325,9 @@ export async function getBookMeBusAuthStatus(): Promise<BookMeBusAuthStatus> {
     process.env.BOOKMEBUS_USERNAME?.trim() && process.env.BOOKMEBUS_PASSWORD?.trim()
   );
 
-  let hasSavedCredentials = false;
-  let credUsernameHint: string | null = null;
-  try {
-    const raw = await fs.readFile(BMB_CREDENTIALS_PATH, "utf8");
-    const parsed = JSON.parse(raw) as { username?: string; password?: string };
-    if (parsed.username?.trim() && parsed.password) {
-      hasSavedCredentials = true;
-      credUsernameHint = parsed.username.trim();
-    }
-  } catch {
-    hasSavedCredentials = false;
-  }
+  const savedCreds = await readSavedBookMeBusCredentialsOnly();
+  const hasSavedCredentials = Boolean(savedCreds);
+  const credUsernameHint = savedCreds?.username ?? null;
 
   const sess = await readSession();
   return {
@@ -321,7 +357,16 @@ export async function loginBookMeBus(
       return { authenticated: false, message: res.message };
     }
 
-    if (rememberCredentials) {
+    if (isDatabaseConfigured()) {
+      if (rememberCredentials) {
+        await setAppState(DB_BMB_CREDENTIALS_KEY, {
+          username: username.trim(),
+          password,
+        });
+      } else {
+        await deleteAppState(DB_BMB_CREDENTIALS_KEY).catch(() => undefined);
+      }
+    } else if (rememberCredentials) {
       await fs.mkdir(AUTH_DIR, { recursive: true });
       await fs.writeFile(
         BMB_CREDENTIALS_PATH,
@@ -345,6 +390,12 @@ export async function disconnectBookMeBusSession(): Promise<void> {
       const ctx = globalForBmb.__bmbWarmBrowser.context;
       globalForBmb.__bmbWarmBrowser = undefined;
       await ctx.close().catch(() => undefined);
+    }
+    if (isDatabaseConfigured()) {
+      await Promise.all([
+        deleteAppState(DB_BMB_SESSION_KEY).catch(() => undefined),
+        deleteAppState(DB_BMB_CREDENTIALS_KEY).catch(() => undefined),
+      ]);
     }
     await fs.rm(BMB_SESSION_PATH, { force: true }).catch(() => undefined);
     await fs.rm(BMB_CREDENTIALS_PATH, { force: true }).catch(() => undefined);
@@ -1215,4 +1266,191 @@ export async function executeBookMeBusBooking(
   }
 
   return runExclusive(() => executeBookMeBusVisualPlaywright(item, dryRun, startedAt));
+}
+
+function stripHtmlPreserveLines(html: string): string {
+  return decodeHtmlEntities(
+    html
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(?:p|div|li|tr)>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+  )
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+function parseReservationDetailFields(detailHtml: string): Record<string, string> {
+  const fields: Record<string, string> = {};
+  const fieldRegex =
+    /<label[^>]*class="[^"]*info-label[^"]*"[^>]*>([\s\S]*?)<\/label>\s*<p[^>]*class="[^"]*info-value[^"]*"[^>]*>([\s\S]*?)<\/p>/gi;
+  for (const m of detailHtml.matchAll(fieldRegex)) {
+    const label = stripHtml(m[1]).toLowerCase();
+    const value = stripHtmlPreserveLines(m[2]);
+    if (label && !(label in fields)) {
+      fields[label] = value;
+    }
+  }
+  return fields;
+}
+
+function rewriteRelativeMediaUrls(html: string): string {
+  return html.replace(/(src|href)=(["'])\/(?!\/)([^"']*)\2/gi, `$1=$2${BOOKMEBUS_BASE_URL}/$3$2`);
+}
+
+/**
+ * Fetches a BookMeBus reservation's 80mm receipt HTML plus full detail fields
+ * (Phone, Secondary Phone, Description, Pickup) for Driver-Friendly 80mm printing.
+ */
+export async function fetchBookMeBusPrintData(idOrNumber: string): Promise<{
+  ok: boolean;
+  data?: BookMeBusPrintData;
+  message?: string;
+}> {
+  const cleaned = idOrNumber.trim();
+  if (!cleaned) {
+    return { ok: false, message: "Reservation ID or number is required." };
+  }
+
+  const auth = await ensureSession();
+  if (!auth.ok) {
+    return { ok: false, message: auth.message };
+  }
+
+  const refreshed = await refreshSessionOrRelogin(auth.session);
+  if (!refreshed.ok) {
+    return { ok: false, message: refreshed.message };
+  }
+  const session = refreshed.session;
+  const headers = { Cookie: cookieHeader(session.cookies) };
+
+  try {
+    let obfuscatedId = cleaned;
+
+    if (/^(?:R-)?\d{6,}$/i.test(cleaned)) {
+      const digits = cleaned.replace(/^R-/i, "");
+      const searchRes = await fetch(
+        `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
+          digits
+        )}`,
+        { headers, signal: AbortSignal.timeout(12000) }
+      );
+      if (!searchRes.ok) {
+        return {
+          ok: false,
+          message: `Failed to search reservation R-${digits} (HTTP ${searchRes.status}).`,
+        };
+      }
+      const searchHtml = await searchRes.text();
+      const rows = parseReservationsHtml(searchHtml);
+      const exactRow =
+        rows.find((r) => r.reservationNo === `R-${digits}` && r.obfuscatedId) ??
+        rows.find((r) => r.obfuscatedId);
+
+      if (exactRow?.obfuscatedId) {
+        obfuscatedId = exactRow.obfuscatedId;
+      } else {
+        const hrefMatch = searchHtml.match(/href="[^"]*\/reservations\/([A-Za-z0-9_-]{8,})[^"]*"/i);
+        if (!hrefMatch?.[1]) {
+          return {
+            ok: false,
+            message: `Reservation R-${digits} was not found on BookMeBus.`,
+          };
+        }
+        obfuscatedId = hrefMatch[1];
+      }
+    }
+
+    const [printRes, detailRes] = await Promise.all([
+      fetch(
+        `${BOOKMEBUS_BASE_URL}/en/admin/reservation_printings/${encodeURIComponent(
+          obfuscatedId
+        )}?cur_code=usd`,
+        { headers, signal: AbortSignal.timeout(12000) }
+      ),
+      fetch(
+        `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(
+          obfuscatedId
+        )}?cur_code=usd`,
+        { headers, signal: AbortSignal.timeout(12000) }
+      ),
+    ]);
+
+    if (!printRes.ok) {
+      return {
+        ok: false,
+        message: `Failed to load BookMeBus print receipt (HTTP ${printRes.status}).`,
+      };
+    }
+
+    const printHtml = await printRes.text();
+    const detailHtml = detailRes.ok ? await detailRes.text() : "";
+
+    const mainMatch = printHtml.match(/<main\b[^>]*>[\s\S]*?<\/main>/i);
+    if (!mainMatch) {
+      return {
+        ok: false,
+        message: "Could not locate receipt content on BookMeBus print page (session may have expired).",
+      };
+    }
+
+    const receiptMainHtml = rewriteRelativeMediaUrls(mainMatch[0]);
+    const fields = parseReservationDetailFields(detailHtml);
+
+    const resNoFromPrint =
+      receiptMainHtml.match(/Reservation\s*No\.?:\s*<\/b>\s*<\/td>\s*<td[^>]*>\s*<b>\s*([^<]+)/i)?.[1] ??
+      "";
+    const resNoFromDetail = detailHtml.match(/#\s*(R-\d+)/i)?.[1] ?? "";
+    const rawNo = stripHtml(resNoFromDetail || resNoFromPrint || cleaned);
+    const reservationNo = rawNo.startsWith("R-") ? rawNo : `R-${rawNo}`;
+
+    const seats = [...receiptMainHtml.matchAll(/<td[^>]*class="[^"]*receipt-label-lg-en[^"]*"[^>]*>\s*<b>([^<]+)<\/b>/gi)]
+      .map((m) => stripHtml(m[1]))
+      .filter(Boolean);
+
+    const primaryFromPrint =
+      receiptMainHtml.match(
+        /Contacting\s*number:\s*<\/b>\s*<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/i
+      )?.[1] ?? "";
+
+    const primaryPhone = fields["phone number"] || stripHtml(primaryFromPrint);
+    const secondaryPhone = fields["secondary number"] || "";
+    const description = fields["description"] || "";
+    const pickupAddress = fields["pickup address"] || "";
+    const pickupNote = fields["additional requests"] || "";
+    const routeKey = Object.keys(fields).find((k) => k.startsWith("route"));
+    const direction = (routeKey ? fields[routeKey] : "") || "";
+    const departure = fields["departure"] || "";
+    const status = fields["status"] || "";
+
+    const extraction = extractDriverPrintInfo({
+      primaryPhone,
+      secondaryPhone,
+      description,
+      pickupAddress,
+      pickupNote,
+    });
+
+    return {
+      ok: true,
+      data: {
+        obfuscatedId,
+        reservationNo,
+        direction,
+        departure,
+        status,
+        seats,
+        receiptMainHtml,
+        extraction,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error ? error.message : "Failed to load BookMeBus print data.",
+    };
+  }
 }

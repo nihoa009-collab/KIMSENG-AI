@@ -111,15 +111,16 @@ function classifySingleChunk(chunk: string): DetectedInputChunk | null {
   const isBookMeBus =
     /(?:^|\n)\s*Ticket ID\s*:/i.test(chunk) ||
     /(?:^|\n)\s*Transaction ID\s*:/i.test(chunk) ||
-    /(?:^|\n)\s*Channel\s*:\s*(?:API Integration|Agency)/i.test(chunk) ||
+    /(?:^|\n)\s*Channel\s*:\s*(?:API Integration|Agency|Kimseng\s*-\s*WEB)/i.test(chunk) ||
     (/(?:^|\n)\s*By\s*:\s*.+/i.test(chunk) &&
       /(?:^|\n)\s*(?:Direction|Departure|Seat Number|Tel)\s*:/i.test(chunk));
 
   if (isBookMeBus) {
+    const channelRaw = chunk.match(/(?:^|\n)\s*Channel\s*:\s*([^\n]+)/i)?.[1]?.trim() ?? "";
     const byRaw = chunk.match(/(?:^|\n)\s*By\s*:\s*([^\n]+)/i)?.[1]?.trim() ?? "";
     const telRaw =
       chunk.match(/(?:^|\n)\s*(?:Tel|Phone|Mobile)\s*:\s*([^\n]+)/i)?.[1]?.trim() ?? "";
-    const agency = resolveBookMeBusAgency(byRaw, telRaw);
+    const agency = resolveBookMeBusAgency(byRaw, telRaw, channelRaw);
     return {
       portal: "bookmebus",
       format: "bookmebus_ticket",

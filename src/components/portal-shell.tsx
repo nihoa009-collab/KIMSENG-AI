@@ -1,5 +1,6 @@
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
 import { UnifiedDashboard } from "@/components/unified-dashboard";
+import type { DatabaseStorageStats } from "@/lib/db";
 import type { BookingQueueItem, LiveKimsengTransaction } from "@/types/booking";
 import type {
   BookMeBusAuthStatus,
@@ -24,8 +25,19 @@ interface PortalShellProps {
     initialHiddenTransactionsCount: number;
     initialTransactionsError: string | null;
   };
+  initialDbStats?: DatabaseStorageStats;
 }
 
-export function PortalShell({ kimsengProps, bookMeBusProps }: PortalShellProps) {
-  return <UnifiedDashboard kimsengProps={kimsengProps} bookMeBusProps={bookMeBusProps} />;
+export function PortalShell({
+  kimsengProps,
+  bookMeBusProps,
+  initialDbStats,
+}: PortalShellProps) {
+  return (
+    <UnifiedDashboard
+      kimsengProps={kimsengProps}
+      bookMeBusProps={bookMeBusProps}
+      initialDbStats={initialDbStats}
+    />
+  );
 }

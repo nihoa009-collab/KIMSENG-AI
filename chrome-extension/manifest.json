@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "KS Express — 80mm Driver Ticket Print",
+  "version": "1.0.0",
+  "description": "Adds a large, bold driver phone and Khmer wait-location box above 'Thank you!' on 80mm BookMeBus receipts, with manual paste/edit fallback.",
+  "content_scripts": [
+    {
+      "matches": ["https://kimsengexpress.bookmebus.com/*"],
+      "css": ["styles.css"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://kimsengexpress.bookmebus.com/*"],
+      "js": ["driver-print.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ]
+}

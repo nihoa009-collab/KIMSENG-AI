@@ -54,7 +54,7 @@ No manual portal switcher or format selector is needed. Pasting single, multi-bl
 |---|---|---|
 | **Telegram Booking** (`--- [NEW BOOKING FROM ] ---`, `<Departure>`, `<Seat Number>`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s); uses Kimseng defaults | **Kimseng Express** |
 | **BookMeBus Reservation Detail** (`Reservation No....`, `Direction`, `Departure date`, `Departure time`, `Seat(s)` e.g. `VIP VAN (8)`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s) (`"8"`); uses Kimseng defaults | **Kimseng Express** |
-| **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>` | **BookMeBus** |
+| **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `Channel:`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>`; `Channel: Kimseng - WEB` → Agency **WEB KS** (`8135`), Description `WEB <Ticket ID>` | **BookMeBus** |
 
 ### 2. Execution Controls & Shortcuts
 - **Execute Task** primary button:

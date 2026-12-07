@@ -1,0 +1,315 @@
+#ks-dp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  background: rgba(15, 23, 42, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Khmer", Arial, sans-serif;
+}
+
+#ks-dp-modal {
+  width: 100%;
+  max-width: 960px;
+  max-height: 92vh;
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 14px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ks-dp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.ks-dp-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ks-dp-close {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  border-radius: 8px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ks-dp-body {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: 1.25fr 0.95fr;
+  gap: 20px;
+}
+
+@media (max-width: 820px) {
+  .ks-dp-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ks-dp-field {
+  margin-bottom: 14px;
+}
+
+.ks-dp-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ks-dp-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  margin-bottom: 5px;
+}
+
+.ks-dp-input,
+.ks-dp-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+  background: #fff;
+}
+
+.ks-dp-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+}
+
+.ks-dp-textarea {
+  font-family: "Khmer OS Battambang", "Noto Sans Khmer", "Khmer", Arial, sans-serif;
+  resize: vertical;
+}
+
+.ks-dp-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ks-dp-btn-sm {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #1e293b;
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ks-dp-btn-sm:hover {
+  background: #e2e8f0;
+}
+
+.ks-dp-btn-sm.active {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.ks-dp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ks-dp-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  border-radius: 999px;
+  overflow: hidden;
+  font-size: 12px;
+}
+
+.ks-dp-chip-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  font-weight: 600;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.ks-dp-chip-del {
+  border: 0;
+  border-left: 1px solid #cbd5e1;
+  background: transparent;
+  padding: 4px 7px;
+  color: #64748b;
+  cursor: pointer;
+}
+
+.ks-dp-ref-box {
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+}
+
+.ks-dp-ref-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #64748b;
+  margin-bottom: 4px;
+}
+
+.ks-dp-ref-text {
+  margin: 0;
+  font-size: 12px;
+  color: #1e293b;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.ks-dp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.ks-dp-primary {
+  border: 0;
+  background: #2563eb;
+  color: #fff;
+  border-radius: 10px;
+  padding: 10px 18px;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ks-dp-primary:hover {
+  background: #1d4ed8;
+}
+
+.ks-dp-secondary {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ks-dp-preview-wrap {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ks-dp-preview-card {
+  width: 302px;
+  background: #fff;
+  color: #000;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 10px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* Override BookMeBus print-view 10px table cell rule */
+.print-view tr.ks-driver-print-row td.ks-driver-cell,
+.ks-dp-preview-card tr.ks-driver-print-row td.ks-driver-cell {
+  padding: 6px 0 !important;
+  font-size: inherit !important;
+}
+
+.print-view .ks-driver-box,
+.ks-dp-preview-card .ks-driver-box {
+  border: 2px solid #000 !important;
+  border-radius: 4px !important;
+  padding: 7px 6px !important;
+  text-align: center !important;
+  background: #fff !important;
+}
+
+.print-view .ks-driver-phone,
+.ks-dp-preview-card .ks-driver-phone {
+  font-weight: 800 !important;
+  color: #000 !important;
+  line-height: 1.25 !important;
+  word-break: break-word !important;
+}
+
+.print-view .ks-driver-location,
+.ks-dp-preview-card .ks-driver-location {
+  font-family: "Khmer OS Battambang", "Noto Sans Khmer", "Khmer", Arial, sans-serif !important;
+  font-weight: 700 !important;
+  color: #000 !important;
+  line-height: 1.45 !important;
+  white-space: pre-wrap !important;
+  word-break: break-word !important;
+}
+
+@media print {
+  #ks-dp-overlay {
+    display: none !important;
+  }
+
+  .print-view tr.ks-driver-print-row td.ks-driver-cell {
+    padding: 6px 0 !important;
+    font-size: inherit !important;
+  }
+
+  .print-view .ks-driver-box {
+    border: 2px solid #000 !important;
+    border-radius: 4px !important;
+    padding: 7px 6px !important;
+    text-align: center !important;
+    background: #fff !important;
+  }
+
+  .print-view .ks-driver-phone {
+    font-weight: 800 !important;
+    color: #000 !important;
+    line-height: 1.25 !important;
+  }
+
+  .print-view .ks-driver-location {
+    font-family: "Khmer OS Battambang", "Noto Sans Khmer", "Khmer", Arial, sans-serif !important;
+    font-weight: 700 !important;
+    color: #000 !important;
+    line-height: 1.45 !important;
+  }
+}

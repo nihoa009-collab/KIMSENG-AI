@@ -3,6 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { getLocationName } from "@/constants/routes";
+import {
+  MAX_HIDDEN_TX_IDS,
+  deleteAppState,
+  ensureDbSchema,
+  getAppState,
+  getSql,
+  isDatabaseConfigured,
+  parseJsonColumn,
+  scheduleAutoPruneIfNeeded,
+  setAppState,
+} from "@/lib/db";
 import { buildKimsengTicketUrl } from "@/lib/utils";
 import type {
   BookingQueueItem,
@@ -148,17 +159,39 @@ function buildWarningsForItem(
   return warnings;
 }
 
+const TX_CLEAR_STATE_KEY = "kimseng_tx_clear";
+
 /**
- * Lists all bookings currently in the local queue.
+ * Lists all bookings currently in the queue (Neon Postgres when configured, else local JSON).
  */
-export async function listBookings(): Promise<BookingQueueItem[]> {
+export async function listBookings(limit = 100): Promise<BookingQueueItem[]> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`
+      SELECT payload
+      FROM ks_kimseng_bookings
+      ORDER BY created_at DESC
+      LIMIT ${limit}
+    `;
+    return rows.map((row) =>
+      normalizeStoredItem(parseJsonColumn<Record<string, unknown>>(row.payload))
+    );
+  }
   return withLock(() => readStoreUnlocked());
 }
 
 /**
- * Finds a single booking in the local queue by ID.
+ * Finds a single booking in the queue by ID.
  */
 export async function getBookingById(id: string): Promise<BookingQueueItem | null> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`SELECT payload FROM ks_kimseng_bookings WHERE id = ${id} LIMIT 1`;
+    if (rows.length === 0) return null;
+    return normalizeStoredItem(parseJsonColumn<Record<string, unknown>>(rows[0].payload));
+  }
   return withLock(async () => {
     const items = await readStoreUnlocked();
     return items.find((item) => item.id === id) ?? null;
@@ -166,22 +199,35 @@ export async function getBookingById(id: string): Promise<BookingQueueItem | nul
 }
 
 /**
- * Adds newly parsed Telegram bookings to the queue.
+ * Adds newly parsed Telegram/Reservation bookings to the queue.
  */
 export async function addBookings(parsedList: ParsedTelegramBooking[]): Promise<BookingQueueItem[]> {
+  const now = new Date().toISOString();
+  const added: BookingQueueItem[] = parsedList.map((parsed) => ({
+    ...parsed,
+    id: crypto.randomUUID(),
+    status: "queued",
+    createdAt: now,
+    updatedAt: now,
+    targetUrl: buildKimsengTicketUrl(parsed.kimsengDate, parsed.fromId, parsed.toId),
+  }));
+
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    for (const item of added) {
+      const payload = JSON.stringify(item);
+      await sql`
+        INSERT INTO ks_kimseng_bookings (id, status, created_at, updated_at, payload)
+        VALUES (${item.id}, ${item.status}, ${item.createdAt}::timestamptz, ${item.updatedAt}::timestamptz, ${payload}::jsonb)
+      `;
+    }
+    scheduleAutoPruneIfNeeded();
+    return added;
+  }
+
   return withLock(async () => {
     const existing = await readStoreUnlocked();
-    const now = new Date().toISOString();
-
-    const added: BookingQueueItem[] = parsedList.map((parsed) => ({
-      ...parsed,
-      id: crypto.randomUUID(),
-      status: "queued",
-      createdAt: now,
-      updatedAt: now,
-      targetUrl: buildKimsengTicketUrl(parsed.kimsengDate, parsed.fromId, parsed.toId),
-    }));
-
     const next = [...added, ...existing];
     await writeStoreUnlocked(next);
     return added;
@@ -204,6 +250,64 @@ export type BookingPatch = Partial<
   >
 >;
 
+function applyBookingPatch(current: BookingQueueItem, patch: BookingPatch): BookingQueueItem {
+  const hasFieldEdit =
+    patch.fromId !== undefined ||
+    patch.toId !== undefined ||
+    patch.kimsengDate !== undefined ||
+    patch.departureTime !== undefined ||
+    patch.seats !== undefined;
+
+  const fromId = patch.fromId !== undefined ? patch.fromId : current.fromId;
+  const toId = patch.toId !== undefined ? patch.toId : current.toId;
+  const fromRaw = patch.fromId !== undefined ? getLocationName(fromId) : current.fromRaw;
+  const toRaw = patch.toId !== undefined ? getLocationName(toId) : current.toRaw;
+  const kimsengDate = patch.kimsengDate !== undefined ? patch.kimsengDate.trim() : current.kimsengDate;
+  const departureTime =
+    patch.departureTime !== undefined ? patch.departureTime.trim() : current.departureTime;
+  const seats = patch.seats !== undefined ? patch.seats : current.seats;
+
+  return {
+    ...current,
+    ...patch,
+    fromId,
+    toId,
+    fromRaw,
+    toRaw,
+    kimsengDate,
+    departureTime,
+    seats,
+    targetUrl: buildKimsengTicketUrl(kimsengDate, fromId, toId),
+    warnings: hasFieldEdit
+      ? buildWarningsForItem({
+          fromId,
+          fromRaw,
+          toId,
+          toRaw,
+          kimsengDate,
+          departureTime,
+          seats,
+        })
+      : current.warnings,
+    status: patch.status ?? (hasFieldEdit ? "queued" : current.status),
+    statusMessage:
+      hasFieldEdit && patch.statusMessage === undefined
+        ? undefined
+        : (patch.statusMessage ?? current.statusMessage),
+    durationMs:
+      hasFieldEdit && patch.durationMs === undefined
+        ? undefined
+        : (patch.durationMs ?? current.durationMs),
+    conflictDetails:
+      "conflictDetails" in patch
+        ? patch.conflictDetails
+        : hasFieldEdit
+          ? undefined
+          : current.conflictDetails,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 /**
  * Updates an existing booking item (either editable schedule fields or execution status).
  */
@@ -211,65 +315,31 @@ export async function updateBooking(
   id: string,
   patch: BookingPatch
 ): Promise<BookingQueueItem | null> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`SELECT payload FROM ks_kimseng_bookings WHERE id = ${id} LIMIT 1`;
+    if (rows.length === 0) return null;
+
+    const current = normalizeStoredItem(parseJsonColumn<Record<string, unknown>>(rows[0].payload));
+    const updated = applyBookingPatch(current, patch);
+    const payload = JSON.stringify(updated);
+    await sql`
+      UPDATE ks_kimseng_bookings
+      SET status = ${updated.status},
+          updated_at = ${updated.updatedAt}::timestamptz,
+          payload = ${payload}::jsonb
+      WHERE id = ${id}
+    `;
+    return updated;
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const index = items.findIndex((item) => item.id === id);
     if (index === -1) return null;
 
-    const current = items[index];
-    const hasFieldEdit =
-      patch.fromId !== undefined ||
-      patch.toId !== undefined ||
-      patch.kimsengDate !== undefined ||
-      patch.departureTime !== undefined ||
-      patch.seats !== undefined;
-
-    const fromId = patch.fromId !== undefined ? patch.fromId : current.fromId;
-    const toId = patch.toId !== undefined ? patch.toId : current.toId;
-    const fromRaw = patch.fromId !== undefined ? getLocationName(fromId) : current.fromRaw;
-    const toRaw = patch.toId !== undefined ? getLocationName(toId) : current.toRaw;
-    const kimsengDate = patch.kimsengDate !== undefined ? patch.kimsengDate.trim() : current.kimsengDate;
-    const departureTime =
-      patch.departureTime !== undefined ? patch.departureTime.trim() : current.departureTime;
-    const seats = patch.seats !== undefined ? patch.seats : current.seats;
-
-    const updated: BookingQueueItem = {
-      ...current,
-      ...patch,
-      fromId,
-      toId,
-      fromRaw,
-      toRaw,
-      kimsengDate,
-      departureTime,
-      seats,
-      targetUrl: buildKimsengTicketUrl(kimsengDate, fromId, toId),
-      warnings: hasFieldEdit
-        ? buildWarningsForItem({
-            fromId,
-            fromRaw,
-            toId,
-            toRaw,
-            kimsengDate,
-            departureTime,
-            seats,
-          })
-        : current.warnings,
-      status: patch.status ?? (hasFieldEdit ? "queued" : current.status),
-      statusMessage:
-        hasFieldEdit && patch.statusMessage === undefined
-          ? undefined
-          : (patch.statusMessage ?? current.statusMessage),
-      durationMs: hasFieldEdit && patch.durationMs === undefined ? undefined : (patch.durationMs ?? current.durationMs),
-      conflictDetails:
-        "conflictDetails" in patch
-          ? patch.conflictDetails
-          : hasFieldEdit
-            ? undefined
-            : current.conflictDetails,
-      updatedAt: new Date().toISOString(),
-    };
-
+    const updated = applyBookingPatch(items[index], patch);
     items[index] = updated;
     await writeStoreUnlocked(items);
     return updated;
@@ -280,6 +350,13 @@ export async function updateBooking(
  * Deletes a single booking from the queue.
  */
 export async function deleteBooking(id: string): Promise<boolean> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`DELETE FROM ks_kimseng_bookings WHERE id = ${id} RETURNING id`;
+    return rows.length > 0;
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const next = items.filter((item) => item.id !== id);
@@ -293,6 +370,18 @@ export async function deleteBooking(id: string): Promise<boolean> {
  * Removes all completed ("booked") items from the queue.
  */
 export async function clearCompletedBookings(): Promise<number> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`
+      WITH deleted AS (
+        DELETE FROM ks_kimseng_bookings WHERE status = 'booked' RETURNING id
+      )
+      SELECT COUNT(*)::int AS count FROM deleted
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const next = items.filter((item) => item.status !== "booked");
@@ -305,9 +394,21 @@ export async function clearCompletedBookings(): Promise<number> {
 }
 
 /**
- * Clears all local booking history items from the queue.
+ * Clears all booking history items from the queue.
  */
 export async function clearAllBookings(): Promise<number> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const rows = await sql`
+      WITH deleted AS (
+        DELETE FROM ks_kimseng_bookings RETURNING id
+      )
+      SELECT COUNT(*)::int AS count FROM deleted
+    `;
+    return Number(rows[0]?.count ?? 0);
+  }
+
   return withLock(async () => {
     const items = await readStoreUnlocked();
     const removedCount = items.length;
@@ -323,26 +424,33 @@ export interface TransactionClearState {
   hiddenBookingIds: string[];
 }
 
+function sanitizeTxClearState(parsed: Partial<TransactionClearState> | null): TransactionClearState {
+  return {
+    clearedBeforeUnix:
+      typeof parsed?.clearedBeforeUnix === "number" ? parsed.clearedBeforeUnix : 0,
+    hiddenBookingIds: Array.isArray(parsed?.hiddenBookingIds)
+      ? parsed.hiddenBookingIds.map((id) => String(id))
+      : [],
+  };
+}
+
 async function readTxClearUnlocked(): Promise<TransactionClearState> {
   try {
     const raw = await fs.readFile(TX_CLEAR_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<TransactionClearState>;
-    return {
-      clearedBeforeUnix:
-        typeof parsed.clearedBeforeUnix === "number" ? parsed.clearedBeforeUnix : 0,
-      hiddenBookingIds: Array.isArray(parsed.hiddenBookingIds)
-        ? parsed.hiddenBookingIds.map((id) => String(id))
-        : [],
-    };
+    return sanitizeTxClearState(JSON.parse(raw) as Partial<TransactionClearState>);
   } catch {
     return { clearedBeforeUnix: 0, hiddenBookingIds: [] };
   }
 }
 
 /**
- * Reads the persistent local clear-state for the Live Transactions view.
+ * Reads the persistent clear-state for the Live Transactions view.
  */
 export async function getTransactionClearState(): Promise<TransactionClearState> {
+  if (isDatabaseConfigured()) {
+    const stored = await getAppState<Partial<TransactionClearState>>(TX_CLEAR_STATE_KEY);
+    return sanitizeTxClearState(stored);
+  }
   return withLock(() => readTxClearUnlocked());
 }
 
@@ -353,11 +461,24 @@ export async function clearTransactionHistory(
   currentBookingIds: string[],
   latestCreatedAt = 0
 ): Promise<TransactionClearState> {
+  if (isDatabaseConfigured()) {
+    const prev = await getTransactionClearState();
+    const mergedIds = Array.from(
+      new Set([...prev.hiddenBookingIds, ...currentBookingIds.map((id) => String(id))])
+    ).slice(-MAX_HIDDEN_TX_IDS);
+    const nextState: TransactionClearState = {
+      clearedBeforeUnix: Math.max(prev.clearedBeforeUnix, latestCreatedAt),
+      hiddenBookingIds: mergedIds,
+    };
+    await setAppState(TX_CLEAR_STATE_KEY, nextState);
+    return nextState;
+  }
+
   return withLock(async () => {
     const prev = await readTxClearUnlocked();
     const mergedIds = Array.from(
       new Set([...prev.hiddenBookingIds, ...currentBookingIds.map((id) => String(id))])
-    );
+    ).slice(-MAX_HIDDEN_TX_IDS);
     const nextState: TransactionClearState = {
       clearedBeforeUnix: Math.max(prev.clearedBeforeUnix, latestCreatedAt),
       hiddenBookingIds: mergedIds,
@@ -371,9 +492,13 @@ export async function clearTransactionHistory(
 }
 
 /**
- * Clears the local transaction hide filter so all Kimseng Express transactions reappear.
+ * Clears the transaction hide filter so all Kimseng Express transactions reappear.
  */
 export async function restoreTransactionHistory(): Promise<void> {
+  if (isDatabaseConfigured()) {
+    await deleteAppState(TX_CLEAR_STATE_KEY);
+    return;
+  }
   return withLock(async () => {
     await fs.rm(TX_CLEAR_PATH, { force: true }).catch(() => undefined);
   });

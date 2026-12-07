@@ -102,7 +102,7 @@ export const BOOKMEBUS_AGENCIES: BookMeBusAgency[] = [
   { id: 8134, name: "SUNWAY", contactNumber: "012786000", address: "PHNOM PENH", aliases: ["sunway", "12go", "12go integration"] },
   { id: 7964, name: "Skan", contactNumber: "017111777", address: "Test 2", aliases: ["skan", "sk - skan"] },
   { id: 8142, name: "V SILK", contactNumber: "015363628", address: "PHNOM PENH", aliases: ["v silk"] },
-  { id: 8135, name: "WEB KS", contactNumber: "060786000", address: "PHNOM PENH", aliases: ["web ks"] },
+  { id: 8135, name: "WEB KS", contactNumber: "060786000", address: "PHNOM PENH", aliases: ["web ks", "kimseng - web", "kimseng-web"] },
   { id: 8147, name: "WHITE CONER", contactNumber: "098978585", address: "PHNOIM PENH", aliases: ["white coner", "white corner"] },
   { id: 8136, name: "WOW NOW", contactNumber: "017786000", address: "PHNOM PENH", aliases: ["wow now"] },
   { id: 8146, name: "រស្មីផ្កាឈូក", contactNumber: "092289055", address: "PHNOM PENH", aliases: ["រស្មីផ្កាឈូក"] },
@@ -165,19 +165,25 @@ export function getBookMeBusLocationName(id: number | null): string {
  * Resolves the BookMeBus Agency according to explicit client mapping rules:
  * - "By: 12go Integration" -> SUNWAY (8134)
  * - "By: SIMA EXPRESS" -> SIMA (7599)
+ * - "Channel: Kimseng - WEB" -> WEB KS (8135)
  * - Otherwise matches by agency name/alias or contact phone.
  */
 export function resolveBookMeBusAgency(
   byRaw: string,
-  telRaw: string
+  telRaw: string,
+  channelRaw = ""
 ): BookMeBusAgency | null {
   const byNorm = normalizeText(byRaw);
+  const channelNorm = normalizeText(channelRaw);
 
   if (/\b12go\b/i.test(byNorm)) {
     return BOOKMEBUS_AGENCIES.find((a) => a.id === 8134) ?? null; // SUNWAY
   }
   if (/\bsima\b/i.test(byNorm)) {
     return BOOKMEBUS_AGENCIES.find((a) => a.id === 7599) ?? null; // SIMA
+  }
+  if (/\bkimseng\s*[-–]\s*web\b|\bweb\s*ks\b/i.test(channelNorm) || /\bweb\s*ks\b/i.test(byNorm)) {
+    return BOOKMEBUS_AGENCIES.find((a) => a.id === 8135) ?? null; // WEB KS
   }
 
   if (byNorm) {

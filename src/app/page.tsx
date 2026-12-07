@@ -10,6 +10,7 @@ import {
   getBookMeBusTxClearState,
   listBookMeBusBookings,
 } from "@/lib/bookmebus-store";
+import { getDatabaseStorageStats } from "@/lib/db";
 import { fetchLiveTransactions, getAuthStatus } from "@/lib/kimseng-bot";
 import {
   filterVisibleTransactions,
@@ -28,6 +29,7 @@ async function DashboardDataLoader() {
     bmbAuth,
     bmbTxResult,
     bmbTxClear,
+    dbStats,
   ] = await Promise.all([
     listBookings(),
     getAuthStatus(),
@@ -37,6 +39,7 @@ async function DashboardDataLoader() {
     getBookMeBusAuthStatus(),
     fetchLiveBookMeBusTransactions(),
     getBookMeBusTxClearState(),
+    getDatabaseStorageStats().catch(() => undefined),
   ]);
 
   const kimsengVisibleTx = filterVisibleTransactions(
@@ -76,6 +79,7 @@ async function DashboardDataLoader() {
           ? null
           : (bmbTxResult.message ?? null),
       }}
+      initialDbStats={dbStats}
     />
   );
 }

@@ -35,3 +35,5 @@ yarn-error.log*
 # local playwright session & queue data
 /.playwright-auth/
 /data/
+.neon
+.vercel

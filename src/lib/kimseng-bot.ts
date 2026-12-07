@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright";
 import { KIMSENG_BASE_URL, getLocationName } from "@/constants/routes";
+import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
 import { normalizeDepartureTime } from "@/lib/parser";
 import { buildKimsengTicketUrl } from "@/lib/utils";
 import type {
@@ -20,6 +21,10 @@ const USER_DATA_DIR = path.join(AUTH_DIR, "user-data");
 const SESSION_META_PATH = path.join(AUTH_DIR, "session-meta.json");
 const CREDENTIALS_PATH = path.join(AUTH_DIR, "credentials.json");
 const API_SESSION_PATH = path.join(AUTH_DIR, "api-session.json");
+
+const DB_KS_API_SESSION_KEY = "kimseng_api_session";
+const DB_KS_SESSION_META_KEY = "kimseng_session_meta";
+const DB_KS_CREDENTIALS_KEY = "kimseng_credentials";
 
 const KIMSENG_COMMON_HEADERS = {
   "Content-Type": "application/json",
@@ -128,6 +133,21 @@ function escapeCssAttr(value: string): string {
 }
 
 async function saveSessionMeta(emailHint?: string): Promise<void> {
+  if (isDatabaseConfigured()) {
+    let resolvedHint = emailHint;
+    if (!resolvedHint) {
+      const existing = await getAppState<{ emailHint?: string | null }>(
+        DB_KS_SESSION_META_KEY
+      ).catch(() => null);
+      resolvedHint = existing?.emailHint ?? undefined;
+    }
+    await setAppState(DB_KS_SESSION_META_KEY, {
+      lastAuthenticatedAt: new Date().toISOString(),
+      emailHint: resolvedHint ?? null,
+    });
+    return;
+  }
+
   await fs.mkdir(AUTH_DIR, { recursive: true });
   let resolvedHint = emailHint;
   if (!resolvedHint) {
@@ -155,22 +175,67 @@ async function saveSessionMeta(emailHint?: string): Promise<void> {
 }
 
 async function saveApiSession(session: ApiSessionData): Promise<void> {
+  if (isDatabaseConfigured()) {
+    await setAppState(DB_KS_API_SESSION_KEY, session);
+    return;
+  }
   await fs.mkdir(AUTH_DIR, { recursive: true });
   await fs.writeFile(API_SESSION_PATH, JSON.stringify(session, null, 2), "utf8");
 }
 
+function sanitizeApiSession(parsed: Partial<ApiSessionData> | null): ApiSessionData | null {
+  if (parsed?.accessToken && typeof parsed.userId === "number") {
+    return {
+      accessToken: parsed.accessToken,
+      userId: parsed.userId,
+      defaultPhone: parsed.defaultPhone || "+85512786000",
+      email: parsed.email || "",
+      savedAt: parsed.savedAt || "",
+    };
+  }
+  return null;
+}
+
 async function readApiSession(): Promise<ApiSessionData | null> {
+  if (isDatabaseConfigured()) {
+    try {
+      const parsed = await getAppState<Partial<ApiSessionData>>(DB_KS_API_SESSION_KEY);
+      return sanitizeApiSession(parsed);
+    } catch {
+      return null;
+    }
+  }
   try {
     const raw = await fs.readFile(API_SESSION_PATH, "utf8");
-    const parsed = JSON.parse(raw) as Partial<ApiSessionData>;
-    if (parsed.accessToken && typeof parsed.userId === "number") {
-      return {
-        accessToken: parsed.accessToken,
-        userId: parsed.userId,
-        defaultPhone: parsed.defaultPhone || "+85512786000",
-        email: parsed.email || "",
-        savedAt: parsed.savedAt || "",
-      };
+    return sanitizeApiSession(JSON.parse(raw) as Partial<ApiSessionData>);
+  } catch {
+    return null;
+  }
+}
+
+async function readSavedCredentialsOnly(): Promise<{
+  email: string;
+  password: string;
+} | null> {
+  if (isDatabaseConfigured()) {
+    try {
+      const parsed = await getAppState<{ email?: string; password?: string }>(
+        DB_KS_CREDENTIALS_KEY
+      );
+      if (parsed?.email?.trim() && parsed.password) {
+        return { email: parsed.email.trim(), password: parsed.password };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  try {
+    const raw = await fs.readFile(CREDENTIALS_PATH, "utf8");
+    const parsed = JSON.parse(raw) as { email?: string; password?: string };
+    if (parsed.email?.trim() && parsed.password) {
+      return { email: parsed.email.trim(), password: parsed.password };
     }
   } catch {
     return null;
@@ -182,15 +247,8 @@ export async function readStoredCredentials(): Promise<{
   email: string;
   password: string;
 } | null> {
-  try {
-    const raw = await fs.readFile(CREDENTIALS_PATH, "utf8");
-    const parsed = JSON.parse(raw) as { email?: string; password?: string };
-    if (parsed.email?.trim() && parsed.password) {
-      return { email: parsed.email.trim(), password: parsed.password };
-    }
-  } catch {
-    // Fall back to environment variables
-  }
+  const saved = await readSavedCredentialsOnly();
+  if (saved) return saved;
 
   const envEmail = process.env.KIMSENG_EMAIL?.trim();
   const envPassword = process.env.KIMSENG_PASSWORD?.trim();
@@ -1023,43 +1081,45 @@ export async function getAuthStatus(): Promise<KimsengAuthStatus> {
     process.env.KIMSENG_EMAIL?.trim() && process.env.KIMSENG_PASSWORD?.trim()
   );
 
-  let hasSavedCredentials = false;
-  let credentialEmailHint: string | null = null;
-  try {
-    const rawCreds = await fs.readFile(CREDENTIALS_PATH, "utf8");
-    const parsedCreds = JSON.parse(rawCreds) as { email?: string; password?: string };
-    if (parsedCreds.email?.trim() && parsedCreds.password) {
-      hasSavedCredentials = true;
-      credentialEmailHint = parsedCreds.email.trim();
-    }
-  } catch {
-    hasSavedCredentials = false;
-  }
-
+  const savedCreds = await readSavedCredentialsOnly();
+  const hasSavedCredentials = Boolean(savedCreds);
+  const credentialEmailHint = savedCreds?.email ?? null;
   const apiSession = await readApiSession();
 
-  try {
-    const raw = await fs.readFile(SESSION_META_PATH, "utf8");
-    const parsed = JSON.parse(raw) as {
-      lastAuthenticatedAt?: string;
-      emailHint?: string | null;
-    };
+  let meta: { lastAuthenticatedAt?: string; emailHint?: string | null } | null = null;
+  if (isDatabaseConfigured()) {
+    meta = await getAppState<{ lastAuthenticatedAt?: string; emailHint?: string | null }>(
+      DB_KS_SESSION_META_KEY
+    ).catch(() => null);
+  } else {
+    try {
+      const raw = await fs.readFile(SESSION_META_PATH, "utf8");
+      meta = JSON.parse(raw) as {
+        lastAuthenticatedAt?: string;
+        emailHint?: string | null;
+      };
+    } catch {
+      meta = null;
+    }
+  }
+
+  if (meta) {
     return {
       hasSavedSession: true,
-      lastAuthenticatedAt: parsed.lastAuthenticatedAt ?? apiSession?.savedAt ?? null,
-      emailHint: parsed.emailHint ?? apiSession?.email ?? credentialEmailHint,
-      hasSavedCredentials,
-      hasEnvCredentials,
-    };
-  } catch {
-    return {
-      hasSavedSession: Boolean(apiSession),
-      lastAuthenticatedAt: apiSession?.savedAt ?? null,
-      emailHint: apiSession?.email || credentialEmailHint,
+      lastAuthenticatedAt: meta.lastAuthenticatedAt ?? apiSession?.savedAt ?? null,
+      emailHint: meta.emailHint ?? apiSession?.email ?? credentialEmailHint,
       hasSavedCredentials,
       hasEnvCredentials,
     };
   }
+
+  return {
+    hasSavedSession: Boolean(apiSession),
+    lastAuthenticatedAt: apiSession?.savedAt ?? null,
+    emailHint: apiSession?.email || credentialEmailHint,
+    hasSavedCredentials,
+    hasEnvCredentials,
+  };
 }
 
 /**
@@ -1087,7 +1147,13 @@ export async function loginWithKimsengCredentials(
       };
     }
 
-    if (rememberCredentials) {
+    if (isDatabaseConfigured()) {
+      if (rememberCredentials) {
+        await setAppState(DB_KS_CREDENTIALS_KEY, { email: trimmedEmail, password });
+      } else {
+        await deleteAppState(DB_KS_CREDENTIALS_KEY).catch(() => undefined);
+      }
+    } else if (rememberCredentials) {
       await fs.mkdir(AUTH_DIR, { recursive: true });
       await fs.writeFile(
         CREDENTIALS_PATH,
@@ -1114,6 +1180,13 @@ export async function disconnectKimsengSession(): Promise<void> {
     if (warm) {
       globalForBot.__ksWarmBrowser = undefined;
       await warm.context.close().catch(() => undefined);
+    }
+    if (isDatabaseConfigured()) {
+      await Promise.all([
+        deleteAppState(DB_KS_API_SESSION_KEY).catch(() => undefined),
+        deleteAppState(DB_KS_SESSION_META_KEY).catch(() => undefined),
+        deleteAppState(DB_KS_CREDENTIALS_KEY).catch(() => undefined),
+      ]);
     }
     await fs.rm(API_SESSION_PATH, { force: true }).catch(() => undefined);
     await fs.rm(SESSION_META_PATH, { force: true }).catch(() => undefined);

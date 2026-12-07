@@ -57,12 +57,23 @@ npx.cmd vercel --prod
 
 ---
 
-## 3. Environment Variables on Vercel
+## 3. Connect Neon Postgres & Environment Variables on Vercel
 
-In **Vercel Project → Settings → Environment Variables**, add the credentials from `.env.example` for **Production** (and **Preview** if desired):
+### Option 1 (Recommended): Vercel Marketplace Neon Integration
+1. In your **Vercel Project Dashboard → Storage → Create Database → Neon (Postgres)** (or run `npx.cmd vercel integration add neon` after linking).
+2. Vercel automatically injects `DATABASE_URL` and `POSTGRES_URL` into your project's environment variables.
+
+### Option 2: External Neon Console Account
+1. Create a free project at [console.neon.tech](https://console.neon.tech/).
+2. Copy the **Pooled** connection string (`postgres://...`) and add it in **Vercel Project → Settings → Environment Variables** as `DATABASE_URL`.
+
+> **Zero Manual Migrations:** KS BOT automatically creates its Postgres tables (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state`) on first database request when `DATABASE_URL` (or `POSTGRES_URL`) is set. When unset locally, KS BOT falls back to local JSON files under `data/` and `.playwright-auth/`.
+
+In **Vercel Project → Settings → Environment Variables**, also add the portal credentials from `.env.example` for **Production** (and **Preview** if desired):
 
 | Variable | Description |
 |---|---|
+| `DATABASE_URL` | Neon Postgres connection string (auto-set by Neon integration or copied from Neon Console) |
 | `KIMSENG_EMAIL` | Login email for `admin.kimsengexpress.com` |
 | `KIMSENG_PASSWORD` | Login password for `admin.kimsengexpress.com` |
 | `BOOKMEBUS_USERNAME` | Login username for `kimsengexpress.bookmebus.com` |
@@ -115,14 +126,12 @@ Add `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID` under **GitHub Repo
 
 ---
 
-## 5. Important KS BOT Runtime Caveats on Vercel Serverless
+## 5. Persistent Team Storage & Runtime Notes on Vercel Serverless
 
-Before relying on a Vercel deployment for live bookings, note two architectural differences between local Windows execution and Vercel Serverless Functions:
-
-1. **`/tmp` fallback for `data/` and `.playwright-auth/` (ephemeral on Vercel):**
-   - `src/lib/store.ts` and `src/lib/bookmebus-store.ts` (`data/`), as well as `src/lib/kimseng-bot.ts` and `src/lib/bookmebus-bot.ts` (`.playwright-auth/`), now automatically fall back to `os.tmpdir()/ks-bot` (`/tmp/ks-bot`) when `process.env.VERCEL === "1"` so writes do not fail on Vercel's read-only deployment directory.
-   - However, `/tmp` on Vercel Serverless is **ephemeral** across cold starts/invocations. Set the 4 environment variables in Step 3 so portal logins can re-authenticate automatically, and move queue/session storage to an external store (e.g., Vercel Blob, Upstash Redis, or Postgres) if you require persistent queue history across cold starts.
+1. **Neon Postgres Persistence Across Teammates (Automatic when `DATABASE_URL` is set):**
+   - `src/lib/db.ts`, `src/lib/store.ts`, `src/lib/bookmebus-store.ts`, `src/lib/kimseng-bot.ts`, and `src/lib/bookmebus-bot.ts` automatically use **Neon Postgres** whenever `DATABASE_URL` or `POSTGRES_URL` is present—sharing booking queues, `Clear History` filters, and active portal sessions reliably across all serverless instances and teammates.
+   - Without `DATABASE_URL`, Vercel falls back to `/tmp/ks-bot`, which is **ephemeral** per container and not shared across teammates.
 
 2. **Playwright Browser Mode ("Show Browser Window"):**
    - Vercel Serverless Functions cannot launch a visible desktop Chromium window, and the standard `playwright` Chromium binary is not bundled into serverless functions.
-   - On Vercel, use the **REST API execution path** (keep **Show Browser Window** unchecked). If you require full Playwright Chromium browser automation alongside persistent local disk files, host KS BOT on a persistent Node/Docker server (such as Railway, Render, or Fly.io) instead of serverless functions.
+   - On Vercel, keep **Show Browser Window** unchecked so KS BOT uses its fast REST API execution path (~1–3s). If you ever need full Playwright Chromium browser automation alongside local disk storage, run KS BOT locally or on a persistent Node/Docker server.
