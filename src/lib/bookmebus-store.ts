@@ -149,13 +149,15 @@ export async function addBookMeBusBookings(
   if (isDatabaseConfigured()) {
     const sql = getSql()!;
     await ensureDbSchema();
-    for (const item of added) {
-      const payload = JSON.stringify(item);
-      await sql`
-        INSERT INTO ks_bookmebus_bookings (id, status, created_at, updated_at, payload)
-        VALUES (${item.id}, ${item.status}, ${item.createdAt}::timestamptz, ${item.updatedAt}::timestamptz, ${payload}::jsonb)
-      `;
-    }
+    await Promise.all(
+      added.map((item) => {
+        const payload = JSON.stringify(item);
+        return sql`
+          INSERT INTO ks_bookmebus_bookings (id, status, created_at, updated_at, payload)
+          VALUES (${item.id}, ${item.status}, ${item.createdAt}::timestamptz, ${item.updatedAt}::timestamptz, ${payload}::jsonb)
+        `;
+      })
+    );
     scheduleAutoPruneIfNeeded();
     return added;
   }
@@ -297,6 +299,29 @@ export async function updateBookMeBusBooking(
     await writeStoreUnlocked(items);
     return updated;
   });
+}
+
+export async function saveBookMeBusBookingUpdate(
+  current: BookMeBusQueueItem,
+  patch: BookMeBusPatch
+): Promise<BookMeBusQueueItem> {
+  if (isDatabaseConfigured()) {
+    const sql = getSql()!;
+    await ensureDbSchema();
+    const updated = applyBookMeBusPatch(current, patch);
+    const payload = JSON.stringify(updated);
+    await sql`
+      UPDATE ks_bookmebus_bookings
+      SET status = ${updated.status},
+          updated_at = ${updated.updatedAt}::timestamptz,
+          payload = ${payload}::jsonb
+      WHERE id = ${current.id}
+    `;
+    return updated;
+  }
+
+  const res = await updateBookMeBusBooking(current.id, patch);
+  return res ?? applyBookMeBusPatch(current, patch);
 }
 
 export async function deleteBookMeBusBooking(id: string): Promise<boolean> {

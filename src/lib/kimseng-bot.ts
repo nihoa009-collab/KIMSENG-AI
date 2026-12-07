@@ -116,9 +116,12 @@ interface KimsengPreviewLayoutResponse {
   seatLayouts?: KimsengSeatLayout[];
 }
 
+const SESSION_CACHE_TTL_MS = 60_000;
+
 const globalForBot = globalThis as typeof globalThis & {
   __ksWarmBrowser?: WarmBrowserState;
   __ksAutomationLock?: Promise<unknown>;
+  __ksApiSessionCache?: { session: ApiSessionData; fetchedAt: number };
 };
 
 function runExclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -175,6 +178,7 @@ async function saveSessionMeta(emailHint?: string): Promise<void> {
 }
 
 async function saveApiSession(session: ApiSessionData): Promise<void> {
+  globalForBot.__ksApiSessionCache = { session, fetchedAt: Date.now() };
   if (isDatabaseConfigured()) {
     await setAppState(DB_KS_API_SESSION_KEY, session);
     return;
@@ -197,20 +201,32 @@ function sanitizeApiSession(parsed: Partial<ApiSessionData> | null): ApiSessionD
 }
 
 async function readApiSession(): Promise<ApiSessionData | null> {
+  const cached = globalForBot.__ksApiSessionCache;
+  if (cached && Date.now() - cached.fetchedAt < SESSION_CACHE_TTL_MS) {
+    return cached.session;
+  }
+
+  let session: ApiSessionData | null = null;
   if (isDatabaseConfigured()) {
     try {
       const parsed = await getAppState<Partial<ApiSessionData>>(DB_KS_API_SESSION_KEY);
-      return sanitizeApiSession(parsed);
+      session = sanitizeApiSession(parsed);
+    } catch {
+      return null;
+    }
+  } else {
+    try {
+      const raw = await fs.readFile(API_SESSION_PATH, "utf8");
+      session = sanitizeApiSession(JSON.parse(raw) as Partial<ApiSessionData>);
     } catch {
       return null;
     }
   }
-  try {
-    const raw = await fs.readFile(API_SESSION_PATH, "utf8");
-    return sanitizeApiSession(JSON.parse(raw) as Partial<ApiSessionData>);
-  } catch {
-    return null;
+
+  if (session) {
+    globalForBot.__ksApiSessionCache = { session, fetchedAt: Date.now() };
   }
+  return session;
 }
 
 async function readSavedCredentialsOnly(): Promise<{
@@ -418,6 +434,7 @@ async function fetchKimsengJson<T>(
   let result = await makeRequest(activeSession.accessToken);
 
   if (result.status === 401) {
+    globalForBot.__ksApiSessionCache = undefined;
     const creds = await readStoredCredentials();
     if (creds) {
       const reLogin = await authenticateViaApi(creds.email, creds.password);
@@ -1088,27 +1105,34 @@ export async function getAuthStatus(): Promise<KimsengAuthStatus> {
     process.env.KIMSENG_EMAIL?.trim() && process.env.KIMSENG_PASSWORD?.trim()
   );
 
-  const savedCreds = await readSavedCredentialsOnly();
-  const hasSavedCredentials = Boolean(savedCreds);
-  const credentialEmailHint = savedCreds?.email ?? null;
-  const apiSession = await readApiSession();
-
-  let meta: { lastAuthenticatedAt?: string; emailHint?: string | null } | null = null;
-  if (isDatabaseConfigured()) {
-    meta = await getAppState<{ lastAuthenticatedAt?: string; emailHint?: string | null }>(
-      DB_KS_SESSION_META_KEY
-    ).catch(() => null);
-  } else {
+  const readMeta = async (): Promise<{
+    lastAuthenticatedAt?: string;
+    emailHint?: string | null;
+  } | null> => {
+    if (isDatabaseConfigured()) {
+      return getAppState<{ lastAuthenticatedAt?: string; emailHint?: string | null }>(
+        DB_KS_SESSION_META_KEY
+      ).catch(() => null);
+    }
     try {
       const raw = await fs.readFile(SESSION_META_PATH, "utf8");
-      meta = JSON.parse(raw) as {
+      return JSON.parse(raw) as {
         lastAuthenticatedAt?: string;
         emailHint?: string | null;
       };
     } catch {
-      meta = null;
+      return null;
     }
-  }
+  };
+
+  const [savedCreds, apiSession, meta] = await Promise.all([
+    readSavedCredentialsOnly(),
+    readApiSession(),
+    readMeta(),
+  ]);
+
+  const hasSavedCredentials = Boolean(savedCreds);
+  const credentialEmailHint = savedCreds?.email ?? null;
 
   if (meta) {
     return {
@@ -1182,6 +1206,7 @@ export async function loginWithKimsengCredentials(
  * Closes any warm Chromium instance and clears persisted Kimseng session/credentials.
  */
 export async function disconnectKimsengSession(): Promise<void> {
+  globalForBot.__ksApiSessionCache = undefined;
   return runExclusive(async () => {
     const warm = globalForBot.__ksWarmBrowser;
     if (warm) {

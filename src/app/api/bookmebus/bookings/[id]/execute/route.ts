@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { executeBookMeBusBooking } from "@/lib/bookmebus-bot";
 import {
   getBookMeBusBookingById,
-  updateBookMeBusBooking,
+  saveBookMeBusBookingUpdate,
 } from "@/lib/bookmebus-store";
 import type { ExecutionOptions } from "@/types/booking";
 
@@ -27,17 +27,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
     options = {};
   }
 
-  await updateBookMeBusBooking(id, {
-    status: "processing",
-    statusMessage: options.dryRun
-      ? "Checking BookMeBus trip & seats..."
-      : booking.isForeignPhone
-        ? "Holding seat(s) with 012786000 & updating foreign phone..."
-        : "Holding seat(s) on BookMeBus...",
-  });
-
   const result = await executeBookMeBusBooking(booking, options);
-  const updated = await updateBookMeBusBooking(id, {
+  const updated = await saveBookMeBusBookingUpdate(booking, {
     status: result.status,
     statusMessage: result.message,
     matchedScheduleText: result.matchedScheduleText ?? booking.matchedScheduleText,

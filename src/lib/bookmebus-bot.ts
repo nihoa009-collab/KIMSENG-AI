@@ -41,10 +41,22 @@ interface WarmBmbBrowser {
   page: Page;
 }
 
+const BMB_SESSION_CACHE_TTL_MS = 60_000;
+
 const globalForBmb = globalThis as typeof globalThis & {
   __bmbLock?: Promise<unknown>;
   __bmbWarmBrowser?: WarmBmbBrowser;
+  __bmbSessionCache?: { session: BookMeBusSessionData; fetchedAt: number };
 };
+
+function isAuthRedirectOrDenied(res: Response): boolean {
+  const loc = res.headers.get("location") ?? "";
+  return (
+    (res.status >= 300 && res.status < 400 && loc.includes("/sessions/new")) ||
+    res.status === 401 ||
+    res.status === 403
+  );
+}
 
 function runExclusive<T>(task: () => Promise<T>): Promise<T> {
   const current = globalForBmb.__bmbLock ?? Promise.resolve();
@@ -103,6 +115,7 @@ function extractCsrfFromHtml(html: string): string {
 }
 
 async function saveSession(session: BookMeBusSessionData): Promise<void> {
+  globalForBmb.__bmbSessionCache = { session, fetchedAt: Date.now() };
   if (isDatabaseConfigured()) {
     await setAppState(DB_BMB_SESSION_KEY, session);
     return;
@@ -126,20 +139,32 @@ function sanitizeBmbSession(
 }
 
 async function readSession(): Promise<BookMeBusSessionData | null> {
+  const cached = globalForBmb.__bmbSessionCache;
+  if (cached && Date.now() - cached.fetchedAt < BMB_SESSION_CACHE_TTL_MS) {
+    return cached.session;
+  }
+
+  let session: BookMeBusSessionData | null = null;
   if (isDatabaseConfigured()) {
     try {
       const parsed = await getAppState<Partial<BookMeBusSessionData>>(DB_BMB_SESSION_KEY);
-      return sanitizeBmbSession(parsed);
+      session = sanitizeBmbSession(parsed);
+    } catch {
+      return null;
+    }
+  } else {
+    try {
+      const raw = await fs.readFile(BMB_SESSION_PATH, "utf8");
+      session = sanitizeBmbSession(JSON.parse(raw) as Partial<BookMeBusSessionData>);
     } catch {
       return null;
     }
   }
-  try {
-    const raw = await fs.readFile(BMB_SESSION_PATH, "utf8");
-    return sanitizeBmbSession(JSON.parse(raw) as Partial<BookMeBusSessionData>);
-  } catch {
-    return null;
+
+  if (session) {
+    globalForBmb.__bmbSessionCache = { session, fetchedAt: Date.now() };
   }
+  return session;
 }
 
 async function readSavedBookMeBusCredentialsOnly(): Promise<{
@@ -307,6 +332,7 @@ async function refreshSessionOrRelogin(
   }
 
   if (loc.includes("/sessions/new")) {
+    globalForBmb.__bmbSessionCache = undefined;
     const creds = await readStoredBookMeBusCredentials();
     if (!creds) {
       return {
@@ -325,11 +351,13 @@ export async function getBookMeBusAuthStatus(): Promise<BookMeBusAuthStatus> {
     process.env.BOOKMEBUS_USERNAME?.trim() && process.env.BOOKMEBUS_PASSWORD?.trim()
   );
 
-  const savedCreds = await readSavedBookMeBusCredentialsOnly();
+  const [savedCreds, sess] = await Promise.all([
+    readSavedBookMeBusCredentialsOnly(),
+    readSession(),
+  ]);
   const hasSavedCredentials = Boolean(savedCreds);
   const credUsernameHint = savedCreds?.username ?? null;
 
-  const sess = await readSession();
   return {
     hasSavedSession: Boolean(sess),
     lastAuthenticatedAt: sess?.savedAt ?? null,
@@ -385,6 +413,7 @@ export async function loginBookMeBus(
 }
 
 export async function disconnectBookMeBusSession(): Promise<void> {
+  globalForBmb.__bmbSessionCache = undefined;
   return runExclusive(async () => {
     if (globalForBmb.__bmbWarmBrowser) {
       const ctx = globalForBmb.__bmbWarmBrowser.context;
@@ -684,27 +713,52 @@ async function executeBookMeBusViaHttp(
     };
   }
 
-  const refreshed = await refreshSessionOrRelogin(auth.session);
-  if (!refreshed.ok) {
-    return {
-      status: "failed",
-      durationMs: Date.now() - startedAt,
-      message: refreshed.message,
-    };
+  let session = auth.session;
+  if (!session.csrfToken) {
+    const refreshed = await refreshSessionOrRelogin(session);
+    if (!refreshed.ok) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
   }
-  const session = refreshed.session;
 
   const tripsUrl = `${BOOKMEBUS_BASE_URL}/admin/lite_trip_availabilities.json?on_date=${encodeURIComponent(
     item.bookmebusDate
   )}&origin_id=${item.fromId}&destination_id=${item.toId}&cur_code=usd&round_trip=false`;
 
-  const tripsRes = await fetch(tripsUrl, {
+  let tripsRes = await fetch(tripsUrl, {
     headers: {
       Cookie: cookieHeader(session.cookies),
       Accept: "application/json",
     },
+    redirect: "manual",
     signal: AbortSignal.timeout(12000),
   });
+
+  if (isAuthRedirectOrDenied(tripsRes)) {
+    globalForBmb.__bmbSessionCache = undefined;
+    const refreshed = await refreshSessionOrRelogin(session);
+    if (!refreshed.ok) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    tripsRes = await fetch(tripsUrl, {
+      headers: {
+        Cookie: cookieHeader(session.cookies),
+        Accept: "application/json",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+    });
+  }
 
   if (!tripsRes.ok) {
     return {
@@ -777,14 +831,38 @@ async function executeBookMeBusViaHttp(
   const matchedScheduleText = `${matchedTimeStr} | ${vehicleName} (#${tripId})`;
 
   const layoutUrl = `${BOOKMEBUS_BASE_URL}/admin/seat_layouts.json?trip_id=${tripId}&from_stop_id=${fromStopId}&to_stop_id=${toStopId}&on_date=${item.isoDate}&show_all_stops=true`;
-  const layoutRes = await fetch(layoutUrl, {
+  let layoutRes = await fetch(layoutUrl, {
     headers: {
       Cookie: cookieHeader(session.cookies),
       Accept: "application/json, text/javascript, */*; q=0.01",
       "X-Requested-With": "XMLHttpRequest",
     },
+    redirect: "manual",
     signal: AbortSignal.timeout(12000),
   });
+
+  if (isAuthRedirectOrDenied(layoutRes)) {
+    globalForBmb.__bmbSessionCache = undefined;
+    const refreshed = await refreshSessionOrRelogin(session);
+    if (!refreshed.ok) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        matchedScheduleText,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    layoutRes = await fetch(layoutUrl, {
+      headers: {
+        Cookie: cookieHeader(session.cookies),
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+    });
+  }
 
   if (!layoutRes.ok) {
     return {
@@ -910,21 +988,23 @@ async function executeBookMeBusViaHttp(
     cur_code: "usd",
   };
 
-  const createRes = await fetch(`${BOOKMEBUS_BASE_URL}/admin/trip_reservation_with_cashes.json`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      "X-Requested-With": "XMLHttpRequest",
-      "X-CSRF-Token": session.csrfToken,
-      Cookie: cookieHeader(session.cookies),
-      Referer: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets/new?cur_code=usd`,
-    },
-    body: JSON.stringify(createPayload),
-    signal: AbortSignal.timeout(15000),
-  });
+  const submitReservation = (activeSession: BookMeBusSessionData) =>
+    fetch(`${BOOKMEBUS_BASE_URL}/admin/trip_reservation_with_cashes.json`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+        "X-CSRF-Token": activeSession.csrfToken,
+        Cookie: cookieHeader(activeSession.cookies),
+        Referer: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets/new?cur_code=usd`,
+      },
+      body: JSON.stringify(createPayload),
+      redirect: "manual",
+      signal: AbortSignal.timeout(15000),
+    });
 
-  const createJson = (await createRes.json().catch(() => ({}))) as {
+  type CreateReservationJson = {
     error?: unknown;
     message?: string;
     data?: {
@@ -937,6 +1017,39 @@ async function executeBookMeBusViaHttp(
       };
     };
   };
+
+  const parseCreateResponse = (text: string): CreateReservationJson => {
+    try {
+      return text ? (JSON.parse(text) as CreateReservationJson) : {};
+    } catch {
+      return {};
+    }
+  };
+
+  let createRes = await submitReservation(session);
+  let createText = await createRes.text();
+  let createJson = parseCreateResponse(createText);
+
+  const isCsrfError422 =
+    createRes.status === 422 &&
+    (/authenticity|csrf/i.test(createText) || (!createJson.error && !createJson.message));
+
+  if (isAuthRedirectOrDenied(createRes) || isCsrfError422) {
+    globalForBmb.__bmbSessionCache = undefined;
+    const refreshed = await refreshSessionOrRelogin(session);
+    if (!refreshed.ok) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        matchedScheduleText,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    createRes = await submitReservation(session);
+    createText = await createRes.text();
+    createJson = parseCreateResponse(createText);
+  }
 
   if (!createRes.ok || createJson.error) {
     return {

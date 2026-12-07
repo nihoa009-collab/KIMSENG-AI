@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { executeKimsengBooking } from "@/lib/kimseng-bot";
-import { getBookingById, updateBooking } from "@/lib/store";
+import { getBookingById, saveBookingUpdate } from "@/lib/store";
 import type { ExecutionOptions } from "@/types/booking";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -24,16 +24,8 @@ export async function POST(request: NextRequest, context: RouteContext) {
     options = {};
   }
 
-  await updateBooking(id, {
-    status: "processing",
-    conflictDetails: undefined,
-    statusMessage: options.dryRun
-      ? "Checking schedule and seat availability..."
-      : "Booking on admin.kimsengexpress.com...",
-  });
-
   const result = await executeKimsengBooking(booking, options);
-  const updated = await updateBooking(id, {
+  const updated = await saveBookingUpdate(booking, {
     status: result.status,
     statusMessage: result.message,
     matchedScheduleText: result.matchedScheduleText ?? booking.matchedScheduleText,

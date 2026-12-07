@@ -307,9 +307,10 @@ export function UnifiedDashboard({
   const executeSingleKimseng = useCallback(
     async (
       id: string,
-      options: { manageTab?: boolean } = {}
+      options: { manageTab?: boolean; deferRefresh?: boolean } = {}
     ): Promise<BookingQueueItem["status"] | null> => {
       const manageTab = options.manageTab ?? true;
+      const deferRefresh = options.deferRefresh ?? false;
       setActiveKey(`kimseng:${id}`);
       setBannerError(null);
       setBannerInfo(null);
@@ -340,7 +341,7 @@ export function UnifiedDashboard({
           if (data.booking.status === "booked") {
             setBannerInfo(data.booking.statusMessage ?? "Ticket booked on Kimseng Express!");
             if (manageTab) setRightPanelTab("kimseng_live");
-            await refreshKsTransactions(true);
+            if (!deferRefresh) void refreshKsTransactions(true);
           } else {
             if (manageTab) setRightPanelTab("queue");
             if (data.booking.status === "dry_run_ok") {
@@ -373,9 +374,10 @@ export function UnifiedDashboard({
   const executeSingleBookMeBus = useCallback(
     async (
       id: string,
-      options: { manageTab?: boolean } = {}
+      options: { manageTab?: boolean; deferRefresh?: boolean } = {}
     ): Promise<BookMeBusQueueItem["status"] | null> => {
       const manageTab = options.manageTab ?? true;
+      const deferRefresh = options.deferRefresh ?? false;
       setActiveKey(`bookmebus:${id}`);
       setBannerError(null);
       setBannerInfo(null);
@@ -408,7 +410,7 @@ export function UnifiedDashboard({
           if (data.booking.status === "booked") {
             setBannerInfo(data.booking.statusMessage ?? "Held ticket on BookMeBus!");
             if (manageTab) setRightPanelTab("bookmebus_live");
-            await refreshBmbTransactions(true);
+            if (!deferRefresh) void refreshBmbTransactions(true);
           } else {
             if (manageTab) setRightPanelTab("queue");
             if (data.booking.status === "dry_run_ok") {
@@ -457,41 +459,74 @@ export function UnifiedDashboard({
       const addedBookMeBus: BookMeBusQueueItem[] = [];
       const parseErrors: string[] = [];
 
-      if (kimsengChunks.length > 0) {
-        const res = await fetch("/api/bookings", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ rawText: kimsengChunks.map((c) => c.text).join("\n\n") }),
-        });
-        const data = (await res.json()) as {
-          added?: BookingQueueItem[];
-          bookings?: BookingQueueItem[];
-          error?: string;
-        };
-        if (!res.ok) {
-          parseErrors.push(data.error ?? "Failed to parse Kimseng booking.");
+      const [ksParseResult, bmbParseResult] = await Promise.all([
+        kimsengChunks.length > 0
+          ? fetch("/api/bookings", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                rawText: kimsengChunks.map((c) => c.text).join("\n\n"),
+                skipList: true,
+              }),
+            }).then(async (res) => ({
+              ok: res.ok,
+              data: (await res.json()) as {
+                added?: BookingQueueItem[];
+                bookings?: BookingQueueItem[];
+                error?: string;
+              },
+            }))
+          : Promise.resolve(null),
+        bookmebusChunks.length > 0
+          ? fetch("/api/bookmebus/bookings", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                rawText: bookmebusChunks.map((c) => c.text).join("\n\n"),
+                skipList: true,
+              }),
+            }).then(async (res) => ({
+              ok: res.ok,
+              data: (await res.json()) as {
+                added?: BookMeBusQueueItem[];
+                bookings?: BookMeBusQueueItem[];
+                error?: string;
+              },
+            }))
+          : Promise.resolve(null),
+      ]);
+
+      if (ksParseResult) {
+        if (!ksParseResult.ok) {
+          parseErrors.push(ksParseResult.data.error ?? "Failed to parse Kimseng booking.");
         } else {
-          if (data.bookings) setKsBookings(data.bookings);
-          if (data.added) addedKimseng.push(...data.added);
+          if (ksParseResult.data.bookings) {
+            setKsBookings(ksParseResult.data.bookings);
+          } else if (ksParseResult.data.added && ksParseResult.data.added.length > 0) {
+            const incoming = ksParseResult.data.added;
+            setKsBookings((prev) => {
+              const incomingIds = new Set(incoming.map((b) => b.id));
+              return [...incoming, ...prev.filter((b) => !incomingIds.has(b.id))];
+            });
+          }
+          if (ksParseResult.data.added) addedKimseng.push(...ksParseResult.data.added);
         }
       }
 
-      if (bookmebusChunks.length > 0) {
-        const res = await fetch("/api/bookmebus/bookings", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ rawText: bookmebusChunks.map((c) => c.text).join("\n\n") }),
-        });
-        const data = (await res.json()) as {
-          added?: BookMeBusQueueItem[];
-          bookings?: BookMeBusQueueItem[];
-          error?: string;
-        };
-        if (!res.ok) {
-          parseErrors.push(data.error ?? "Failed to parse BookMeBus ticket.");
+      if (bmbParseResult) {
+        if (!bmbParseResult.ok) {
+          parseErrors.push(bmbParseResult.data.error ?? "Failed to parse BookMeBus ticket.");
         } else {
-          if (data.bookings) setBmbBookings(data.bookings);
-          if (data.added) addedBookMeBus.push(...data.added);
+          if (bmbParseResult.data.bookings) {
+            setBmbBookings(bmbParseResult.data.bookings);
+          } else if (bmbParseResult.data.added && bmbParseResult.data.added.length > 0) {
+            const incoming = bmbParseResult.data.added;
+            setBmbBookings((prev) => {
+              const incomingIds = new Set(incoming.map((b) => b.id));
+              return [...incoming, ...prev.filter((b) => !incomingIds.has(b.id))];
+            });
+          }
+          if (bmbParseResult.data.added) addedBookMeBus.push(...bmbParseResult.data.added);
         }
       }
 
@@ -514,12 +549,18 @@ export function UnifiedDashboard({
 
         try {
           for (const item of addedKimseng) {
-            const st = await executeSingleKimseng(item.id, { manageTab: false });
+            const st = await executeSingleKimseng(item.id, {
+              manageTab: false,
+              deferRefresh: true,
+            });
             if (st === "booked") sawKsBooked = true;
             else sawQueueVisibleOutcome = true;
           }
           for (const item of addedBookMeBus) {
-            const st = await executeSingleBookMeBus(item.id, { manageTab: false });
+            const st = await executeSingleBookMeBus(item.id, {
+              manageTab: false,
+              deferRefresh: true,
+            });
             if (st === "booked") sawBmbHeld = true;
             else sawQueueVisibleOutcome = true;
           }
@@ -534,6 +575,9 @@ export function UnifiedDashboard({
         } else if (sawKsBooked) {
           setRightPanelTab("kimseng_live");
         }
+
+        if (sawKsBooked) void refreshKsTransactions(true);
+        if (sawBmbHeld) void refreshBmbTransactions(true);
       } else {
         setRightPanelTab("queue");
         const parts: string[] = [];

@@ -82,39 +82,43 @@ export async function ensureDbSchema(): Promise<void> {
   }
 
   const schemaPromise = (async () => {
-    await sql`
-      CREATE TABLE IF NOT EXISTS ks_kimseng_bookings (
-        id TEXT PRIMARY KEY,
-        status TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL,
-        payload JSONB NOT NULL
-      )
-    `;
-    await sql`
-      CREATE INDEX IF NOT EXISTS idx_ks_kimseng_bookings_created_at
-      ON ks_kimseng_bookings (created_at DESC)
-    `;
-    await sql`
-      CREATE TABLE IF NOT EXISTS ks_bookmebus_bookings (
-        id TEXT PRIMARY KEY,
-        status TEXT NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL,
-        payload JSONB NOT NULL
-      )
-    `;
-    await sql`
-      CREATE INDEX IF NOT EXISTS idx_ks_bookmebus_bookings_created_at
-      ON ks_bookmebus_bookings (created_at DESC)
-    `;
-    await sql`
-      CREATE TABLE IF NOT EXISTS ks_app_state (
-        key TEXT PRIMARY KEY,
-        value JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      )
-    `;
+    await Promise.all([
+      sql`
+        CREATE TABLE IF NOT EXISTS ks_kimseng_bookings (
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          payload JSONB NOT NULL
+        )
+      `,
+      sql`
+        CREATE TABLE IF NOT EXISTS ks_bookmebus_bookings (
+          id TEXT PRIMARY KEY,
+          status TEXT NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL,
+          payload JSONB NOT NULL
+        )
+      `,
+      sql`
+        CREATE TABLE IF NOT EXISTS ks_app_state (
+          key TEXT PRIMARY KEY,
+          value JSONB NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `,
+    ]);
+    await Promise.all([
+      sql`
+        CREATE INDEX IF NOT EXISTS idx_ks_kimseng_bookings_created_at
+        ON ks_kimseng_bookings (created_at DESC)
+      `,
+      sql`
+        CREATE INDEX IF NOT EXISTS idx_ks_bookmebus_bookings_created_at
+        ON ks_bookmebus_bookings (created_at DESC)
+      `,
+    ]);
   })().catch((error) => {
     if (globalForDb.__ksNeonSchemaReady?.url === url) {
       globalForDb.__ksNeonSchemaReady = undefined;

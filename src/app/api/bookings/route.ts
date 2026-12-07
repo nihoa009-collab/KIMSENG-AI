@@ -15,8 +15,9 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json()) as { rawText?: unknown };
+    const body = (await request.json()) as { rawText?: unknown; skipList?: unknown };
     const rawText = typeof body.rawText === "string" ? body.rawText : "";
+    const skipList = Boolean(body?.skipList);
 
     if (!rawText.trim()) {
       return Response.json(
@@ -37,6 +38,9 @@ export async function POST(request: NextRequest) {
     }
 
     const added = await addBookings(parsed);
+    if (skipList) {
+      return Response.json({ added }, { status: 201 });
+    }
     const bookings = await listBookings();
     return Response.json({ added, bookings }, { status: 201 });
   } catch (error) {
