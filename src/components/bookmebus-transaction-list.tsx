@@ -13,7 +13,6 @@ interface BookMeBusTransactionListProps {
   isConnected: boolean;
   onOpenLogin: () => void;
   onRestoreAll: () => void;
-  onPrintReservation?: (tx: LiveBookMeBusTransaction) => void;
 }
 
 export function BookMeBusTransactionList({
@@ -26,7 +25,6 @@ export function BookMeBusTransactionList({
   isConnected,
   onOpenLogin,
   onRestoreAll,
-  onPrintReservation,
 }: BookMeBusTransactionListProps) {
   if (!isConnected && transactions.length === 0) {
     return (
@@ -168,15 +166,6 @@ export function BookMeBusTransactionList({
 
                   <td className="px-3 py-2.5 text-right align-top font-mono font-semibold text-slate-900 dark:text-slate-100">
                     <div>{tx.amount}</div>
-                    {onPrintReservation && (tx.obfuscatedId || tx.reservationNo) && (
-                      <button
-                        type="button"
-                        onClick={() => onPrintReservation(tx)}
-                        className="mt-1.5 inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-sans text-[11px] font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-700 dark:hover:bg-blue-950/60 dark:hover:text-blue-300"
-                      >
-                        Print 80mm
-                      </button>
-                    )}
                   </td>
                 </tr>
               );

@@ -4,7 +4,6 @@ import { useCallback, useMemo, useState } from "react";
 import { BookingCard } from "@/components/booking-card";
 import { BookMeBusCard } from "@/components/bookmebus-card";
 import { BookMeBusTransactionList } from "@/components/bookmebus-transaction-list";
-import { DriverPrintModal } from "@/components/driver-print-modal";
 import { ExtensionDownloadModal } from "@/components/extension-download-modal";
 import { TransactionList } from "@/components/transaction-list";
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
@@ -92,9 +91,7 @@ export function UnifiedDashboard({
   const [confirmClearQueue, setConfirmClearQueue] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
-  const [printTarget, setPrintTarget] = useState<{ id: string; label?: string } | null>(null);
   const [showExtensionModal, setShowExtensionModal] = useState(false);
-  const [quickPrintNo, setQuickPrintNo] = useState("");
   const [dbStats, setDbStats] = useState<DatabaseStorageStats | undefined>(initialDbStats);
   const [isPruningDb, setIsPruningDb] = useState(false);
 
@@ -1351,30 +1348,6 @@ export function UnifiedDashboard({
 
                   {rightPanelTab === "bookmebus_live" && (
                     <>
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const trimmed = quickPrintNo.trim();
-                          if (!trimmed) return;
-                          setPrintTarget({ id: trimmed, label: trimmed });
-                        }}
-                        className="flex items-center gap-1"
-                      >
-                        <input
-                          type="text"
-                          value={quickPrintNo}
-                          onChange={(e) => setQuickPrintNo(e.target.value)}
-                          placeholder="Print R-..."
-                          className="w-28 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-mono text-slate-800 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!quickPrintNo.trim()}
-                          className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-40 dark:border-blue-900/60 dark:bg-blue-950/40 dark:text-blue-300"
-                        >
-                          Print 80mm
-                        </button>
-                      </form>
                       {bmbTx.length > 0 && (
                         <button
                           type="button"
@@ -1444,12 +1417,6 @@ export function UnifiedDashboard({
                     isConnected={bmbAuth.hasSavedSession || bmbAuth.hasSavedCredentials}
                     onOpenLogin={openBmbLoginModal}
                     onRestoreAll={() => void handleRestoreBmbTx()}
-                    onPrintReservation={(tx) =>
-                      setPrintTarget({
-                        id: tx.obfuscatedId || tx.reservationNo,
-                        label: tx.reservationNo,
-                      })
-                    }
                   />
                 </div>
               )}
@@ -1828,12 +1795,6 @@ export function UnifiedDashboard({
           </div>
         </div>
       )}
-
-      <DriverPrintModal
-        targetId={printTarget?.id ?? null}
-        reservationLabel={printTarget?.label}
-        onClose={() => setPrintTarget(null)}
-      />
 
       <ExtensionDownloadModal
         open={showExtensionModal}
