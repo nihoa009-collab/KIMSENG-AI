@@ -4,6 +4,7 @@ import path from "node:path";
 import type { BrowserContext, Locator, Page } from "playwright";
 import { KIMSENG_BASE_URL, getLocationName } from "@/constants/routes";
 import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
+import { isValidDeviceId } from "@/lib/device-session";
 import { normalizeDepartureTime } from "@/lib/parser";
 import { buildKimsengTicketUrl } from "@/lib/utils";
 import type {
@@ -17,14 +18,44 @@ import type {
 const BASE_RUNTIME_DIR =
   process.env.VERCEL === "1" ? path.join(os.tmpdir(), "ks-bot") : process.cwd();
 const AUTH_DIR = path.join(BASE_RUNTIME_DIR, ".playwright-auth");
-const USER_DATA_DIR = path.join(AUTH_DIR, "user-data");
-const SESSION_META_PATH = path.join(AUTH_DIR, "session-meta.json");
-const CREDENTIALS_PATH = path.join(AUTH_DIR, "credentials.json");
-const API_SESSION_PATH = path.join(AUTH_DIR, "api-session.json");
+const ENV_SCOPE_KEY = "__env__";
+const MAX_SESSION_CACHE_ENTRIES = 200;
 
-const DB_KS_API_SESSION_KEY = "kimseng_api_session";
-const DB_KS_SESSION_META_KEY = "kimseng_session_meta";
-const DB_KS_CREDENTIALS_KEY = "kimseng_credentials";
+function resolveDeviceScope(deviceId?: string | null): string | null {
+  return isValidDeviceId(deviceId) ? deviceId : null;
+}
+
+function dbApiSessionKey(deviceId: string): string {
+  return `kimseng_api_session:${deviceId}`;
+}
+
+function dbSessionMetaKey(deviceId: string): string {
+  return `kimseng_session_meta:${deviceId}`;
+}
+
+function dbCredentialsKey(deviceId: string): string {
+  return `kimseng_credentials:${deviceId}`;
+}
+
+function deviceAuthDir(deviceId: string): string {
+  return path.join(AUTH_DIR, "devices", deviceId);
+}
+
+function deviceApiSessionPath(deviceId: string): string {
+  return path.join(deviceAuthDir(deviceId), "api-session.json");
+}
+
+function deviceSessionMetaPath(deviceId: string): string {
+  return path.join(deviceAuthDir(deviceId), "session-meta.json");
+}
+
+function deviceCredentialsPath(deviceId: string): string {
+  return path.join(deviceAuthDir(deviceId), "credentials.json");
+}
+
+function deviceUserDataDir(scopeKey: string): string {
+  return path.join(AUTH_DIR, "devices", scopeKey, "user-data");
+}
 
 const KIMSENG_COMMON_HEADERS = {
   "Content-Type": "application/json",
@@ -36,6 +67,7 @@ interface WarmBrowserState {
   context: BrowserContext;
   page: Page;
   headless: boolean;
+  scopeKey: string;
 }
 
 interface ApiSessionData {
@@ -120,42 +152,90 @@ const SESSION_CACHE_TTL_MS = 60_000;
 
 const globalForBot = globalThis as typeof globalThis & {
   __ksWarmBrowser?: WarmBrowserState;
-  __ksAutomationLock?: Promise<unknown>;
-  __ksApiSessionCache?: { session: ApiSessionData; fetchedAt: number };
+  __ksAutomationLockMap?: Map<string, Promise<unknown>>;
+  __ksApiSessionCacheMap?: Map<string, { session: ApiSessionData; fetchedAt: number }>;
 };
 
-function runExclusive<T>(task: () => Promise<T>): Promise<T> {
-  const current = globalForBot.__ksAutomationLock ?? Promise.resolve();
+function runExclusive<T>(scopeKey: string, task: () => Promise<T>): Promise<T> {
+  if (!globalForBot.__ksAutomationLockMap) {
+    globalForBot.__ksAutomationLockMap = new Map();
+  }
+  const lockMap = globalForBot.__ksAutomationLockMap;
+  const current = lockMap.get(scopeKey) ?? Promise.resolve();
   const next = current.then(task, task);
-  globalForBot.__ksAutomationLock = next.catch(() => undefined);
+  const tracked = next.then(
+    () => undefined,
+    () => undefined
+  );
+  lockMap.set(scopeKey, tracked);
+  void tracked.finally(() => {
+    if (lockMap.get(scopeKey) === tracked) {
+      lockMap.delete(scopeKey);
+    }
+  });
   return next;
+}
+
+function getCachedApiSession(scopeKey: string): ApiSessionData | null {
+  const cacheMap = globalForBot.__ksApiSessionCacheMap;
+  if (!cacheMap) return null;
+  const cached = cacheMap.get(scopeKey);
+  if (!cached) return null;
+  if (Date.now() - cached.fetchedAt >= SESSION_CACHE_TTL_MS) {
+    cacheMap.delete(scopeKey);
+    return null;
+  }
+  return cached.session;
+}
+
+function setCachedApiSession(scopeKey: string, session: ApiSessionData): void {
+  if (!globalForBot.__ksApiSessionCacheMap) {
+    globalForBot.__ksApiSessionCacheMap = new Map();
+  }
+  const cacheMap = globalForBot.__ksApiSessionCacheMap;
+  if (!cacheMap.has(scopeKey) && cacheMap.size >= MAX_SESSION_CACHE_ENTRIES) {
+    const oldestKey = cacheMap.keys().next().value;
+    if (oldestKey !== undefined) {
+      cacheMap.delete(oldestKey);
+    }
+  }
+  cacheMap.set(scopeKey, { session, fetchedAt: Date.now() });
+}
+
+function clearCachedApiSession(scopeKey: string): void {
+  globalForBot.__ksApiSessionCacheMap?.delete(scopeKey);
 }
 
 function escapeCssAttr(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 }
 
-async function saveSessionMeta(emailHint?: string): Promise<void> {
+async function saveSessionMeta(emailHint?: string, deviceId?: string | null): Promise<void> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) return;
+
   if (isDatabaseConfigured()) {
     let resolvedHint = emailHint;
     if (!resolvedHint) {
       const existing = await getAppState<{ emailHint?: string | null }>(
-        DB_KS_SESSION_META_KEY
+        dbSessionMetaKey(validDeviceId)
       ).catch(() => null);
       resolvedHint = existing?.emailHint ?? undefined;
     }
-    await setAppState(DB_KS_SESSION_META_KEY, {
+    await setAppState(dbSessionMetaKey(validDeviceId), {
       lastAuthenticatedAt: new Date().toISOString(),
       emailHint: resolvedHint ?? null,
     });
     return;
   }
 
-  await fs.mkdir(AUTH_DIR, { recursive: true });
+  await fs.mkdir(deviceAuthDir(validDeviceId), { recursive: true });
   let resolvedHint = emailHint;
   if (!resolvedHint) {
     try {
-      const existing = JSON.parse(await fs.readFile(SESSION_META_PATH, "utf8")) as {
+      const existing = JSON.parse(
+        await fs.readFile(deviceSessionMetaPath(validDeviceId), "utf8")
+      ) as {
         emailHint?: string;
       };
       resolvedHint = existing.emailHint;
@@ -164,7 +244,7 @@ async function saveSessionMeta(emailHint?: string): Promise<void> {
     }
   }
   await fs.writeFile(
-    SESSION_META_PATH,
+    deviceSessionMetaPath(validDeviceId),
     JSON.stringify(
       {
         lastAuthenticatedAt: new Date().toISOString(),
@@ -177,14 +257,25 @@ async function saveSessionMeta(emailHint?: string): Promise<void> {
   );
 }
 
-async function saveApiSession(session: ApiSessionData): Promise<void> {
-  globalForBot.__ksApiSessionCache = { session, fetchedAt: Date.now() };
+async function saveApiSession(
+  session: ApiSessionData,
+  deviceId?: string | null
+): Promise<void> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  const scopeKey = validDeviceId ?? ENV_SCOPE_KEY;
+  setCachedApiSession(scopeKey, session);
+  if (!validDeviceId) return;
+
   if (isDatabaseConfigured()) {
-    await setAppState(DB_KS_API_SESSION_KEY, session);
+    await setAppState(dbApiSessionKey(validDeviceId), session);
     return;
   }
-  await fs.mkdir(AUTH_DIR, { recursive: true });
-  await fs.writeFile(API_SESSION_PATH, JSON.stringify(session, null, 2), "utf8");
+  await fs.mkdir(deviceAuthDir(validDeviceId), { recursive: true });
+  await fs.writeFile(
+    deviceApiSessionPath(validDeviceId),
+    JSON.stringify(session, null, 2),
+    "utf8"
+  );
 }
 
 function sanitizeApiSession(parsed: Partial<ApiSessionData> | null): ApiSessionData | null {
@@ -200,23 +291,31 @@ function sanitizeApiSession(parsed: Partial<ApiSessionData> | null): ApiSessionD
   return null;
 }
 
-async function readApiSession(): Promise<ApiSessionData | null> {
-  const cached = globalForBot.__ksApiSessionCache;
-  if (cached && Date.now() - cached.fetchedAt < SESSION_CACHE_TTL_MS) {
-    return cached.session;
+async function readApiSession(deviceId?: string | null): Promise<ApiSessionData | null> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  const scopeKey = validDeviceId ?? ENV_SCOPE_KEY;
+  const cached = getCachedApiSession(scopeKey);
+  if (cached) {
+    return cached;
+  }
+
+  if (!validDeviceId) {
+    return null;
   }
 
   let session: ApiSessionData | null = null;
   if (isDatabaseConfigured()) {
     try {
-      const parsed = await getAppState<Partial<ApiSessionData>>(DB_KS_API_SESSION_KEY);
+      const parsed = await getAppState<Partial<ApiSessionData>>(
+        dbApiSessionKey(validDeviceId)
+      );
       session = sanitizeApiSession(parsed);
     } catch {
       return null;
     }
   } else {
     try {
-      const raw = await fs.readFile(API_SESSION_PATH, "utf8");
+      const raw = await fs.readFile(deviceApiSessionPath(validDeviceId), "utf8");
       session = sanitizeApiSession(JSON.parse(raw) as Partial<ApiSessionData>);
     } catch {
       return null;
@@ -224,19 +323,22 @@ async function readApiSession(): Promise<ApiSessionData | null> {
   }
 
   if (session) {
-    globalForBot.__ksApiSessionCache = { session, fetchedAt: Date.now() };
+    setCachedApiSession(scopeKey, session);
   }
   return session;
 }
 
-async function readSavedCredentialsOnly(): Promise<{
+async function readSavedCredentialsOnly(deviceId?: string | null): Promise<{
   email: string;
   password: string;
 } | null> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) return null;
+
   if (isDatabaseConfigured()) {
     try {
       const parsed = await getAppState<{ email?: string; password?: string }>(
-        DB_KS_CREDENTIALS_KEY
+        dbCredentialsKey(validDeviceId)
       );
       if (parsed?.email?.trim() && parsed.password) {
         return { email: parsed.email.trim(), password: parsed.password };
@@ -248,7 +350,7 @@ async function readSavedCredentialsOnly(): Promise<{
   }
 
   try {
-    const raw = await fs.readFile(CREDENTIALS_PATH, "utf8");
+    const raw = await fs.readFile(deviceCredentialsPath(validDeviceId), "utf8");
     const parsed = JSON.parse(raw) as { email?: string; password?: string };
     if (parsed.email?.trim() && parsed.password) {
       return { email: parsed.email.trim(), password: parsed.password };
@@ -259,11 +361,11 @@ async function readSavedCredentialsOnly(): Promise<{
   return null;
 }
 
-export async function readStoredCredentials(): Promise<{
+export async function readStoredCredentials(deviceId?: string | null): Promise<{
   email: string;
   password: string;
 } | null> {
-  const saved = await readSavedCredentialsOnly();
+  const saved = await readSavedCredentialsOnly(deviceId);
   if (saved) return saved;
 
   const envEmail = process.env.KIMSENG_EMAIL?.trim();
@@ -309,7 +411,8 @@ function isScheduleDeparted(kimsengDate: string, fromSeconds?: number): boolean 
 
 async function authenticateViaApi(
   email: string,
-  password: string
+  password: string,
+  deviceId?: string | null
 ): Promise<{ ok: true; session: ApiSessionData } | { ok: false; message: string }> {
   try {
     const loginRes = await fetch(`${KIMSENG_BASE_URL}/api/auth/v1/login`, {
@@ -380,8 +483,8 @@ async function authenticateViaApi(
       savedAt: new Date().toISOString(),
     };
 
-    await saveApiSession(session);
-    await saveSessionMeta(email.trim());
+    await saveApiSession(session, deviceId);
+    await saveSessionMeta(email.trim(), deviceId);
     return { ok: true, session };
   } catch (error) {
     return {
@@ -394,28 +497,30 @@ async function authenticateViaApi(
   }
 }
 
-async function ensureApiSession(): Promise<
+async function ensureApiSession(deviceId?: string | null): Promise<
   { ok: true; session: ApiSessionData } | { ok: false; message: string }
 > {
-  const existing = await readApiSession();
+  const existing = await readApiSession(deviceId);
   if (existing) {
     return { ok: true, session: existing };
   }
-  const creds = await readStoredCredentials();
+  const creds = await readStoredCredentials(deviceId);
   if (!creds) {
     return {
       ok: false,
       message: "Not logged into Kimseng Express. Click 'Login / Connect Kimseng' in the header first.",
     };
   }
-  return authenticateViaApi(creds.email, creds.password);
+  return authenticateViaApi(creds.email, creds.password, deviceId);
 }
 
 async function fetchKimsengJson<T>(
   urlPath: string,
   session: ApiSessionData,
+  deviceId?: string | null,
   init: RequestInit = {}
 ): Promise<{ status: number; data: T; session: ApiSessionData }> {
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
   const makeRequest = async (tok: string) => {
     const res = await fetch(`${KIMSENG_BASE_URL}${urlPath}`, {
       ...init,
@@ -434,10 +539,10 @@ async function fetchKimsengJson<T>(
   let result = await makeRequest(activeSession.accessToken);
 
   if (result.status === 401) {
-    globalForBot.__ksApiSessionCache = undefined;
-    const creds = await readStoredCredentials();
+    clearCachedApiSession(scopeKey);
+    const creds = await readStoredCredentials(deviceId);
     if (creds) {
-      const reLogin = await authenticateViaApi(creds.email, creds.password);
+      const reLogin = await authenticateViaApi(creds.email, creds.password, deviceId);
       if (reLogin.ok) {
         activeSession = reLogin.session;
         result = await makeRequest(activeSession.accessToken);
@@ -517,7 +622,8 @@ export function formatConflictMessage(details: SeatConflictInfo[], prefix?: stri
 
 async function inspectOccupiedSeats(
   occupiedSeats: Array<{ seatNum: string; svs: KimsengScheduleSeat }>,
-  initialSession: ApiSessionData
+  initialSession: ApiSessionData,
+  deviceId?: string | null
 ): Promise<{ details: SeatConflictInfo[]; session: ApiSessionData }> {
   let session = initialSession;
   const bookingIds = Array.from(
@@ -539,7 +645,8 @@ async function inspectOccupiedSeats(
         try {
           const res = await fetchKimsengJson<KimsengBookingDetailResponse>(
             `/api/booking/v1/${encodeURIComponent(id)}`,
-            session
+            session,
+            deviceId
           );
           return { id, res };
         } catch {
@@ -679,7 +786,8 @@ async function inspectOccupiedSeatsForSchedule(
   scheduleId: number,
   kimsengDate: string,
   targetSeats: string[],
-  initialSession: ApiSessionData
+  initialSession: ApiSessionData,
+  deviceId?: string | null
 ): Promise<{
   session: ApiSessionData;
   layoutOk: boolean;
@@ -694,7 +802,11 @@ async function inspectOccupiedSeatsForSchedule(
   const layoutPath = `/api/schedule-line/v1/${scheduleId}/preview-seat-layout?date=${encodeURIComponent(
     kimsengDate
   )}`;
-  const layoutRes = await fetchKimsengJson<KimsengPreviewLayoutResponse>(layoutPath, session);
+  const layoutRes = await fetchKimsengJson<KimsengPreviewLayoutResponse>(
+    layoutPath,
+    session,
+    deviceId
+  );
   session = layoutRes.session;
 
   if (layoutRes.status < 200 || layoutRes.status >= 300) {
@@ -732,7 +844,7 @@ async function inspectOccupiedSeatsForSchedule(
 
   let conflictDetails: SeatConflictInfo[] = [];
   if (occupiedSeats.length > 0) {
-    const inspected = await inspectOccupiedSeats(occupiedSeats, session);
+    const inspected = await inspectOccupiedSeats(occupiedSeats, session, deviceId);
     conflictDetails = inspected.details;
     session = inspected.session;
   }
@@ -750,10 +862,11 @@ async function inspectOccupiedSeatsForSchedule(
 }
 
 async function lookupBookingConflictsViaApi(
-  booking: BookingQueueItem
+  booking: BookingQueueItem,
+  deviceId?: string | null
 ): Promise<{ matchedScheduleText?: string; details: SeatConflictInfo[] }> {
   try {
-    const auth = await ensureApiSession();
+    const auth = await ensureApiSession(deviceId);
     if (!auth.ok || booking.fromId === null || booking.toId === null) {
       return { details: [] };
     }
@@ -762,7 +875,11 @@ async function lookupBookingConflictsViaApi(
     const listPath = `/api/schedule-line/v1/list?date=${encodeURIComponent(
       booking.kimsengDate
     )}&from=${booking.fromId}&limit=100&offset=0&to=${booking.toId}`;
-    const listRes = await fetchKimsengJson<{ data?: KimsengScheduleListItem[] }>(listPath, session);
+    const listRes = await fetchKimsengJson<{ data?: KimsengScheduleListItem[] }>(
+      listPath,
+      session,
+      deviceId
+    );
     session = listRes.session;
 
     const schedules = Array.isArray(listRes.data?.data) ? listRes.data.data : [];
@@ -776,7 +893,8 @@ async function lookupBookingConflictsViaApi(
       candidate.item.id,
       booking.kimsengDate,
       booking.seats,
-      session
+      session,
+      deviceId
     );
     return {
       matchedScheduleText: candidate.summaryText,
@@ -790,9 +908,10 @@ async function lookupBookingConflictsViaApi(
 async function executeViaDirectApi(
   booking: BookingQueueItem,
   dryRun: boolean,
-  startedAt: number
+  startedAt: number,
+  deviceId?: string | null
 ): Promise<ExecutionResult> {
-  const auth = await ensureApiSession();
+  const auth = await ensureApiSession(deviceId);
   if (!auth.ok) {
     return {
       status: "failed",
@@ -810,7 +929,7 @@ async function executeViaDirectApi(
   const listRes = await fetchKimsengJson<{
     data?: KimsengScheduleListItem[];
     message?: string;
-  }>(listPath, session);
+  }>(listPath, session, deviceId);
   session = listRes.session;
 
   if (listRes.status === 401) {
@@ -855,7 +974,8 @@ async function executeViaDirectApi(
         soldOutWinner.item.id,
         booking.kimsengDate,
         booking.seats,
-        session
+        session,
+        deviceId
       );
       if (soldOutInspect.conflictDetails.length > 0) {
         return {
@@ -890,7 +1010,8 @@ async function executeViaDirectApi(
     winner.item.id,
     booking.kimsengDate,
     booking.seats,
-    session
+    session,
+    deviceId
   );
   session = inspection.session;
 
@@ -966,6 +1087,7 @@ async function executeViaDirectApi(
   const createRes = await fetchKimsengJson<{ message?: string; errorMessages?: string }>(
     "/api/booking/v1/create",
     session,
+    deviceId,
     {
       method: "POST",
       body: JSON.stringify(createPayload),
@@ -983,7 +1105,8 @@ async function executeViaDirectApi(
       winner.item.id,
       booking.kimsengDate,
       booking.seats,
-      session
+      session,
+      deviceId
     ).catch(() => null);
 
     if (postRejectCheck && postRejectCheck.conflictDetails.length > 0) {
@@ -1015,24 +1138,36 @@ async function executeViaDirectApi(
   };
 }
 
-async function launchPersistentBrowser(headless: boolean): Promise<BrowserContext> {
+async function launchPersistentBrowser(
+  headless: boolean,
+  scopeKey: string
+): Promise<BrowserContext> {
   if (process.env.VERCEL === "1") {
     throw new Error(
       "Show Browser Window mode is not available on Vercel Serverless. Uncheck 'Show Browser Window' to use fast REST API mode."
     );
   }
-  await fs.mkdir(USER_DATA_DIR, { recursive: true });
+  const userDataDir = deviceUserDataDir(scopeKey);
+  await fs.mkdir(userDataDir, { recursive: true });
   const playwrightModule = "playwright";
   const { chromium } = (await import(playwrightModule)) as typeof import("playwright");
-  return chromium.launchPersistentContext(USER_DATA_DIR, {
+  return chromium.launchPersistentContext(userDataDir, {
     headless,
     viewport: { width: 1360, height: 900 },
   });
 }
 
-async function getWarmPage(headless: boolean): Promise<{ context: BrowserContext; page: Page }> {
+async function getWarmPage(
+  headless: boolean,
+  scopeKey: string
+): Promise<{ context: BrowserContext; page: Page }> {
   const existing = globalForBot.__ksWarmBrowser;
-  if (existing && existing.headless === headless && !existing.page.isClosed()) {
+  if (
+    existing &&
+    existing.scopeKey === scopeKey &&
+    existing.headless === headless &&
+    !existing.page.isClosed()
+  ) {
     return { context: existing.context, page: existing.page };
   }
 
@@ -1041,9 +1176,9 @@ async function getWarmPage(headless: boolean): Promise<{ context: BrowserContext
     await existing.context.close().catch(() => undefined);
   }
 
-  const context = await launchPersistentBrowser(headless);
+  const context = await launchPersistentBrowser(headless, scopeKey);
   const page = context.pages()[0] ?? (await context.newPage());
-  const state: WarmBrowserState = { context, page, headless };
+  const state: WarmBrowserState = { context, page, headless, scopeKey };
   globalForBot.__ksWarmBrowser = state;
 
   context.on("close", () => {
@@ -1056,9 +1191,10 @@ async function getWarmPage(headless: boolean): Promise<{ context: BrowserContext
 }
 
 async function attemptStoredOrEnvLogin(
-  page: Page
+  page: Page,
+  deviceId?: string | null
 ): Promise<{ ok: boolean; error?: string }> {
-  const creds = await readStoredCredentials();
+  const creds = await readStoredCredentials(deviceId);
   if (!creds) {
     return {
       ok: false,
@@ -1078,7 +1214,7 @@ async function attemptStoredOrEnvLogin(
 
     await page.locator('button[type="submit"]').first().click();
     await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
-    await saveSessionMeta(creds.email);
+    await saveSessionMeta(creds.email, deviceId);
     return { ok: true };
   } catch {
     return {
@@ -1098,12 +1234,23 @@ export interface KimsengAuthStatus {
 }
 
 /**
- * Checks whether a persisted Kimseng API/browser session or saved/.env credentials exist.
+ * Checks whether a persisted Kimseng API/browser session or saved/.env credentials exist for this device.
  */
-export async function getAuthStatus(): Promise<KimsengAuthStatus> {
+export async function getAuthStatus(deviceId?: string | null): Promise<KimsengAuthStatus> {
   const hasEnvCredentials = Boolean(
     process.env.KIMSENG_EMAIL?.trim() && process.env.KIMSENG_PASSWORD?.trim()
   );
+
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) {
+    return {
+      hasSavedSession: false,
+      lastAuthenticatedAt: null,
+      emailHint: null,
+      hasSavedCredentials: false,
+      hasEnvCredentials,
+    };
+  }
 
   const readMeta = async (): Promise<{
     lastAuthenticatedAt?: string;
@@ -1111,11 +1258,11 @@ export async function getAuthStatus(): Promise<KimsengAuthStatus> {
   } | null> => {
     if (isDatabaseConfigured()) {
       return getAppState<{ lastAuthenticatedAt?: string; emailHint?: string | null }>(
-        DB_KS_SESSION_META_KEY
+        dbSessionMetaKey(validDeviceId)
       ).catch(() => null);
     }
     try {
-      const raw = await fs.readFile(SESSION_META_PATH, "utf8");
+      const raw = await fs.readFile(deviceSessionMetaPath(validDeviceId), "utf8");
       return JSON.parse(raw) as {
         lastAuthenticatedAt?: string;
         emailHint?: string | null;
@@ -1126,8 +1273,8 @@ export async function getAuthStatus(): Promise<KimsengAuthStatus> {
   };
 
   const [savedCreds, apiSession, meta] = await Promise.all([
-    readSavedCredentialsOnly(),
-    readApiSession(),
+    readSavedCredentialsOnly(validDeviceId),
+    readApiSession(validDeviceId),
     readMeta(),
   ]);
 
@@ -1154,12 +1301,13 @@ export async function getAuthStatus(): Promise<KimsengAuthStatus> {
 }
 
 /**
- * Signs into admin.kimsengexpress.com directly via REST API (~300ms) and persists the session.
+ * Signs into admin.kimsengexpress.com directly via REST API (~300ms) and persists the session per device.
  */
 export async function loginWithKimsengCredentials(
   email: string,
   password: string,
-  rememberCredentials = true
+  rememberCredentials = true,
+  deviceId?: string | null
 ): Promise<{ authenticated: boolean; message: string }> {
   const trimmedEmail = email.trim();
   if (!trimmedEmail || !password) {
@@ -1169,8 +1317,22 @@ export async function loginWithKimsengCredentials(
     };
   }
 
-  return runExclusive(async () => {
-    const authRes = await authenticateViaApi(trimmedEmail, password);
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) {
+    return {
+      authenticated: false,
+      message: "Missing or invalid device session identifier.",
+    };
+  }
+
+  return runExclusive(validDeviceId, async () => {
+    if (globalForBot.__ksWarmBrowser?.scopeKey === validDeviceId) {
+      const warm = globalForBot.__ksWarmBrowser;
+      globalForBot.__ksWarmBrowser = undefined;
+      await warm.context.close().catch(() => undefined);
+    }
+
+    const authRes = await authenticateViaApi(trimmedEmail, password, validDeviceId);
     if (!authRes.ok) {
       return {
         authenticated: false,
@@ -1180,19 +1342,19 @@ export async function loginWithKimsengCredentials(
 
     if (isDatabaseConfigured()) {
       if (rememberCredentials) {
-        await setAppState(DB_KS_CREDENTIALS_KEY, { email: trimmedEmail, password });
+        await setAppState(dbCredentialsKey(validDeviceId), { email: trimmedEmail, password });
       } else {
-        await deleteAppState(DB_KS_CREDENTIALS_KEY).catch(() => undefined);
+        await deleteAppState(dbCredentialsKey(validDeviceId)).catch(() => undefined);
       }
     } else if (rememberCredentials) {
-      await fs.mkdir(AUTH_DIR, { recursive: true });
+      await fs.mkdir(deviceAuthDir(validDeviceId), { recursive: true });
       await fs.writeFile(
-        CREDENTIALS_PATH,
+        deviceCredentialsPath(validDeviceId),
         JSON.stringify({ email: trimmedEmail, password }, null, 2),
         "utf8"
       );
     } else {
-      await fs.rm(CREDENTIALS_PATH, { force: true }).catch(() => undefined);
+      await fs.rm(deviceCredentialsPath(validDeviceId), { force: true }).catch(() => undefined);
     }
 
     return {
@@ -1203,27 +1365,32 @@ export async function loginWithKimsengCredentials(
 }
 
 /**
- * Closes any warm Chromium instance and clears persisted Kimseng session/credentials.
+ * Closes any warm Chromium instance for this device and clears persisted Kimseng session/credentials.
  */
-export async function disconnectKimsengSession(): Promise<void> {
-  globalForBot.__ksApiSessionCache = undefined;
-  return runExclusive(async () => {
+export async function disconnectKimsengSession(deviceId?: string | null): Promise<void> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) return;
+
+  clearCachedApiSession(validDeviceId);
+  return runExclusive(validDeviceId, async () => {
     const warm = globalForBot.__ksWarmBrowser;
-    if (warm) {
+    if (warm && warm.scopeKey === validDeviceId) {
       globalForBot.__ksWarmBrowser = undefined;
       await warm.context.close().catch(() => undefined);
     }
     if (isDatabaseConfigured()) {
       await Promise.all([
-        deleteAppState(DB_KS_API_SESSION_KEY).catch(() => undefined),
-        deleteAppState(DB_KS_SESSION_META_KEY).catch(() => undefined),
-        deleteAppState(DB_KS_CREDENTIALS_KEY).catch(() => undefined),
+        deleteAppState(dbApiSessionKey(validDeviceId)).catch(() => undefined),
+        deleteAppState(dbSessionMetaKey(validDeviceId)).catch(() => undefined),
+        deleteAppState(dbCredentialsKey(validDeviceId)).catch(() => undefined),
       ]);
     }
-    await fs.rm(API_SESSION_PATH, { force: true }).catch(() => undefined);
-    await fs.rm(SESSION_META_PATH, { force: true }).catch(() => undefined);
-    await fs.rm(CREDENTIALS_PATH, { force: true }).catch(() => undefined);
-    await fs.rm(USER_DATA_DIR, { recursive: true, force: true }).catch(() => undefined);
+    await fs.rm(deviceApiSessionPath(validDeviceId), { force: true }).catch(() => undefined);
+    await fs.rm(deviceSessionMetaPath(validDeviceId), { force: true }).catch(() => undefined);
+    await fs.rm(deviceCredentialsPath(validDeviceId), { force: true }).catch(() => undefined);
+    await fs
+      .rm(deviceUserDataDir(validDeviceId), { recursive: true, force: true })
+      .catch(() => undefined);
   });
 }
 
@@ -1380,7 +1547,8 @@ export interface ExecutionResult {
  */
 export async function executeKimsengBooking(
   booking: BookingQueueItem,
-  options: ExecutionOptions = {}
+  options: ExecutionOptions = {},
+  deviceId?: string | null
 ): Promise<ExecutionResult> {
   const startedAt = Date.now();
 
@@ -1400,15 +1568,16 @@ export async function executeKimsengBooking(
 
   const dryRun = Boolean(options.dryRun);
   const headless = options.headless ?? true;
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
 
   if (headless) {
-    return runExclusive(() => executeViaDirectApi(booking, dryRun, startedAt));
+    return runExclusive(scopeKey, () => executeViaDirectApi(booking, dryRun, startedAt, deviceId));
   }
 
   // Visual Playwright browser flow when "Show Browser Window" is checked
-  return runExclusive(async () => {
+  return runExclusive(scopeKey, async () => {
     try {
-      const { page } = await getWarmPage(false);
+      const { page } = await getWarmPage(false, scopeKey);
       const targetUrl = buildKimsengTicketUrl(
         booking.kimsengDate,
         booking.fromId,
@@ -1419,7 +1588,7 @@ export async function executeKimsengBooking(
       await waitForPageReady(page);
 
       if (page.url().includes("/login")) {
-        const loginResult = await attemptStoredOrEnvLogin(page);
+        const loginResult = await attemptStoredOrEnvLogin(page, deviceId);
         if (!loginResult.ok) {
           return {
             status: "failed",
@@ -1439,12 +1608,12 @@ export async function executeKimsengBooking(
         };
       }
 
-      await saveSessionMeta().catch(() => undefined);
+      await saveSessionMeta(undefined, deviceId).catch(() => undefined);
 
       const scheduleMatch = await selectBestScheduleCardFast(page, booking);
       if (!scheduleMatch.found) {
         if (scheduleMatch.soldOut) {
-          const conflictLookup = await lookupBookingConflictsViaApi(booking);
+          const conflictLookup = await lookupBookingConflictsViaApi(booking, deviceId);
           if (conflictLookup.details.length > 0) {
             return {
               status: "conflict",
@@ -1503,7 +1672,7 @@ export async function executeKimsengBooking(
 
       if (occupiedSeatNums.length > 0) {
         await modal.locator("button.ant-modal-close").first().click().catch(() => undefined);
-        const conflictLookup = await lookupBookingConflictsViaApi(booking);
+        const conflictLookup = await lookupBookingConflictsViaApi(booking, deviceId);
         if (conflictLookup.details.length > 0) {
           const missingSuffix =
             missingSeats.length > 0 ? ` (Seat ${missingSeats.join(", ")} not found)` : "";
@@ -1687,12 +1856,15 @@ function formatApiBookingDate(rawDate: string | undefined): string {
 /**
  * Fetches recent live ticket booking transactions from admin.kimsengexpress.com.
  */
-export async function fetchLiveTransactions(limit = 30): Promise<{
+export async function fetchLiveTransactions(
+  limit = 30,
+  deviceId?: string | null
+): Promise<{
   ok: boolean;
   transactions: LiveKimsengTransaction[];
   message?: string;
 }> {
-  const auth = await ensureApiSession();
+  const auth = await ensureApiSession(deviceId);
   if (!auth.ok) {
     return { ok: false, transactions: [], message: auth.message };
   }
@@ -1701,7 +1873,7 @@ export async function fetchLiveTransactions(limit = 30): Promise<{
     const res = await fetchKimsengJson<{
       data?: RawKimsengBookingItem[];
       message?: string;
-    }>(`/api/booking/v1/list?limit=${limit}&offset=0`, auth.session);
+    }>(`/api/booking/v1/list?limit=${limit}&offset=0`, auth.session, deviceId);
 
     if (res.status < 200 || res.status >= 300) {
       return {

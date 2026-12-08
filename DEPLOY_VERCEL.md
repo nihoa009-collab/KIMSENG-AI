@@ -129,7 +129,7 @@ Add `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID` under **GitHub Repo
 ## 5. Persistent Team Storage & Runtime Notes on Vercel Serverless
 
 1. **Neon Postgres Persistence Across Teammates (Automatic when `DATABASE_URL` is set):**
-   - `src/lib/db.ts`, `src/lib/store.ts`, `src/lib/bookmebus-store.ts`, `src/lib/kimseng-bot.ts`, and `src/lib/bookmebus-bot.ts` automatically use **Neon Postgres** whenever `DATABASE_URL` or `POSTGRES_URL` is present—sharing booking queues, `Clear History` filters, and active portal sessions reliably across all serverless instances and teammates.
+   - `src/lib/db.ts`, `src/lib/store.ts`, `src/lib/bookmebus-store.ts`, `src/lib/kimseng-bot.ts`, and `src/lib/bookmebus-bot.ts` automatically use **Neon Postgres** whenever `DATABASE_URL` or `POSTGRES_URL` is present—sharing booking queues and `Clear History` filters across all serverless instances and teammates, while Kimseng Express and BookMeBus login sessions/credentials are isolated per browser/device using the `HttpOnly` `ks_device_id` cookie (`<key>:<deviceId>` in `ks_app_state`).
    - Without `DATABASE_URL`, Vercel falls back to `/tmp/ks-bot`, which is **ephemeral** per container and not shared across teammates.
 
 2. **Playwright Browser Mode ("Show Browser Window"):**

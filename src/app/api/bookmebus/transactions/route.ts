@@ -1,4 +1,4 @@
-import { connection, NextRequest } from "next/server";
+import { connection, NextRequest, NextResponse } from "next/server";
 import { fetchLiveBookMeBusTransactions } from "@/lib/bookmebus-bot";
 import {
   clearBookMeBusTxHistory,
@@ -6,10 +6,11 @@ import {
   getBookMeBusTxClearState,
   restoreBookMeBusTxHistory,
 } from "@/lib/bookmebus-store";
+import { NO_STORE_PRIVATE_HEADERS, getDeviceIdFromRequest } from "@/lib/device-session";
 
-async function buildFilteredResponse() {
+async function buildFilteredResponse(deviceId: string | null) {
   const [txResult, clearState] = await Promise.all([
-    fetchLiveBookMeBusTransactions(),
+    fetchLiveBookMeBusTransactions(deviceId),
     getBookMeBusTxClearState(),
   ]);
   const visible = filterVisibleBookMeBusTransactions(
@@ -25,17 +26,23 @@ async function buildFilteredResponse() {
   };
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
-  return Response.json(await buildFilteredResponse());
+  const deviceId = getDeviceIdFromRequest(request);
+  return NextResponse.json(await buildFilteredResponse(deviceId), {
+    headers: NO_STORE_PRIVATE_HEADERS,
+  });
 }
 
 export async function DELETE(request: NextRequest) {
+  const deviceId = getDeviceIdFromRequest(request);
   const action = request.nextUrl.searchParams.get("action");
 
   if (action === "restore") {
     await restoreBookMeBusTxHistory();
-    return Response.json(await buildFilteredResponse());
+    return NextResponse.json(await buildFilteredResponse(deviceId), {
+      headers: NO_STORE_PRIVATE_HEADERS,
+    });
   }
 
   let reservationNos: string[] = [];
@@ -49,10 +56,12 @@ export async function DELETE(request: NextRequest) {
   }
 
   if (reservationNos.length === 0) {
-    const txResult = await fetchLiveBookMeBusTransactions();
+    const txResult = await fetchLiveBookMeBusTransactions(deviceId);
     reservationNos = txResult.transactions.map((t) => t.reservationNo);
   }
 
   await clearBookMeBusTxHistory(reservationNos);
-  return Response.json(await buildFilteredResponse());
+  return NextResponse.json(await buildFilteredResponse(deviceId), {
+    headers: NO_STORE_PRIVATE_HEADERS,
+  });
 }

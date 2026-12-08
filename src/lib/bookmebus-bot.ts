@@ -10,6 +10,7 @@ import {
 } from "@/constants/bookmebus";
 import { buildBookMeBusSellTicketsUrl, classifyPhone } from "@/lib/bookmebus-parser";
 import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
+import { isValidDeviceId } from "@/lib/device-session";
 import { extractDriverPrintInfo, type BookMeBusPrintData } from "@/lib/driver-print";
 import { normalizeDepartureTime } from "@/lib/parser";
 import type { BookingStatus, ExecutionOptions } from "@/types/booking";
@@ -22,12 +23,36 @@ import type {
 const BASE_RUNTIME_DIR =
   process.env.VERCEL === "1" ? path.join(os.tmpdir(), "ks-bot") : process.cwd();
 const AUTH_DIR = path.join(BASE_RUNTIME_DIR, ".playwright-auth");
-const BMB_USER_DATA_DIR = path.join(AUTH_DIR, "bookmebus-user-data");
-const BMB_SESSION_PATH = path.join(AUTH_DIR, "bookmebus-session.json");
-const BMB_CREDENTIALS_PATH = path.join(AUTH_DIR, "bookmebus-credentials.json");
+const ENV_SCOPE_KEY = "__env__";
+const MAX_SESSION_CACHE_ENTRIES = 200;
 
-const DB_BMB_SESSION_KEY = "bookmebus_session";
-const DB_BMB_CREDENTIALS_KEY = "bookmebus_credentials";
+function resolveDeviceScope(deviceId?: string | null): string | null {
+  return isValidDeviceId(deviceId) ? deviceId : null;
+}
+
+function dbSessionKey(deviceId: string): string {
+  return `bookmebus_session:${deviceId}`;
+}
+
+function dbCredentialsKey(deviceId: string): string {
+  return `bookmebus_credentials:${deviceId}`;
+}
+
+function deviceAuthDir(deviceId: string): string {
+  return path.join(AUTH_DIR, "devices", deviceId);
+}
+
+function deviceSessionPath(deviceId: string): string {
+  return path.join(deviceAuthDir(deviceId), "bookmebus-session.json");
+}
+
+function deviceCredentialsPath(deviceId: string): string {
+  return path.join(deviceAuthDir(deviceId), "bookmebus-credentials.json");
+}
+
+function deviceUserDataDir(scopeKey: string): string {
+  return path.join(AUTH_DIR, "devices", scopeKey, "bookmebus-user-data");
+}
 
 interface BookMeBusSessionData {
   cookies: Record<string, string>;
@@ -39,14 +64,15 @@ interface BookMeBusSessionData {
 interface WarmBmbBrowser {
   context: BrowserContext;
   page: Page;
+  scopeKey: string;
 }
 
 const BMB_SESSION_CACHE_TTL_MS = 60_000;
 
 const globalForBmb = globalThis as typeof globalThis & {
-  __bmbLock?: Promise<unknown>;
+  __bmbLockMap?: Map<string, Promise<unknown>>;
   __bmbWarmBrowser?: WarmBmbBrowser;
-  __bmbSessionCache?: { session: BookMeBusSessionData; fetchedAt: number };
+  __bmbSessionCacheMap?: Map<string, { session: BookMeBusSessionData; fetchedAt: number }>;
 };
 
 function isAuthRedirectOrDenied(res: Response): boolean {
@@ -58,11 +84,54 @@ function isAuthRedirectOrDenied(res: Response): boolean {
   );
 }
 
-function runExclusive<T>(task: () => Promise<T>): Promise<T> {
-  const current = globalForBmb.__bmbLock ?? Promise.resolve();
+function runExclusive<T>(scopeKey: string, task: () => Promise<T>): Promise<T> {
+  if (!globalForBmb.__bmbLockMap) {
+    globalForBmb.__bmbLockMap = new Map();
+  }
+  const lockMap = globalForBmb.__bmbLockMap;
+  const current = lockMap.get(scopeKey) ?? Promise.resolve();
   const next = current.then(task, task);
-  globalForBmb.__bmbLock = next.catch(() => undefined);
+  const tracked = next.then(
+    () => undefined,
+    () => undefined
+  );
+  lockMap.set(scopeKey, tracked);
+  void tracked.finally(() => {
+    if (lockMap.get(scopeKey) === tracked) {
+      lockMap.delete(scopeKey);
+    }
+  });
   return next;
+}
+
+function getCachedSession(scopeKey: string): BookMeBusSessionData | null {
+  const cacheMap = globalForBmb.__bmbSessionCacheMap;
+  if (!cacheMap) return null;
+  const cached = cacheMap.get(scopeKey);
+  if (!cached) return null;
+  if (Date.now() - cached.fetchedAt >= BMB_SESSION_CACHE_TTL_MS) {
+    cacheMap.delete(scopeKey);
+    return null;
+  }
+  return cached.session;
+}
+
+function setCachedSession(scopeKey: string, session: BookMeBusSessionData): void {
+  if (!globalForBmb.__bmbSessionCacheMap) {
+    globalForBmb.__bmbSessionCacheMap = new Map();
+  }
+  const cacheMap = globalForBmb.__bmbSessionCacheMap;
+  if (!cacheMap.has(scopeKey) && cacheMap.size >= MAX_SESSION_CACHE_ENTRIES) {
+    const oldestKey = cacheMap.keys().next().value;
+    if (oldestKey !== undefined) {
+      cacheMap.delete(oldestKey);
+    }
+  }
+  cacheMap.set(scopeKey, { session, fetchedAt: Date.now() });
+}
+
+function clearCachedSession(scopeKey: string): void {
+  globalForBmb.__bmbSessionCacheMap?.delete(scopeKey);
 }
 
 function parseSetCookies(res: Response): Record<string, string> {
@@ -114,14 +183,25 @@ function extractCsrfFromHtml(html: string): string {
   return m3?.[1] ? decodeHtmlEntities(m3[1]) : "";
 }
 
-async function saveSession(session: BookMeBusSessionData): Promise<void> {
-  globalForBmb.__bmbSessionCache = { session, fetchedAt: Date.now() };
+async function saveSession(
+  session: BookMeBusSessionData,
+  deviceId?: string | null
+): Promise<void> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  const scopeKey = validDeviceId ?? ENV_SCOPE_KEY;
+  setCachedSession(scopeKey, session);
+  if (!validDeviceId) return;
+
   if (isDatabaseConfigured()) {
-    await setAppState(DB_BMB_SESSION_KEY, session);
+    await setAppState(dbSessionKey(validDeviceId), session);
     return;
   }
-  await fs.mkdir(AUTH_DIR, { recursive: true });
-  await fs.writeFile(BMB_SESSION_PATH, JSON.stringify(session, null, 2), "utf8");
+  await fs.mkdir(deviceAuthDir(validDeviceId), { recursive: true });
+  await fs.writeFile(
+    deviceSessionPath(validDeviceId),
+    JSON.stringify(session, null, 2),
+    "utf8"
+  );
 }
 
 function sanitizeBmbSession(
@@ -138,23 +218,31 @@ function sanitizeBmbSession(
   return null;
 }
 
-async function readSession(): Promise<BookMeBusSessionData | null> {
-  const cached = globalForBmb.__bmbSessionCache;
-  if (cached && Date.now() - cached.fetchedAt < BMB_SESSION_CACHE_TTL_MS) {
-    return cached.session;
+async function readSession(deviceId?: string | null): Promise<BookMeBusSessionData | null> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  const scopeKey = validDeviceId ?? ENV_SCOPE_KEY;
+  const cached = getCachedSession(scopeKey);
+  if (cached) {
+    return cached;
+  }
+
+  if (!validDeviceId) {
+    return null;
   }
 
   let session: BookMeBusSessionData | null = null;
   if (isDatabaseConfigured()) {
     try {
-      const parsed = await getAppState<Partial<BookMeBusSessionData>>(DB_BMB_SESSION_KEY);
+      const parsed = await getAppState<Partial<BookMeBusSessionData>>(
+        dbSessionKey(validDeviceId)
+      );
       session = sanitizeBmbSession(parsed);
     } catch {
       return null;
     }
   } else {
     try {
-      const raw = await fs.readFile(BMB_SESSION_PATH, "utf8");
+      const raw = await fs.readFile(deviceSessionPath(validDeviceId), "utf8");
       session = sanitizeBmbSession(JSON.parse(raw) as Partial<BookMeBusSessionData>);
     } catch {
       return null;
@@ -162,19 +250,22 @@ async function readSession(): Promise<BookMeBusSessionData | null> {
   }
 
   if (session) {
-    globalForBmb.__bmbSessionCache = { session, fetchedAt: Date.now() };
+    setCachedSession(scopeKey, session);
   }
   return session;
 }
 
-async function readSavedBookMeBusCredentialsOnly(): Promise<{
+async function readSavedBookMeBusCredentialsOnly(deviceId?: string | null): Promise<{
   username: string;
   password: string;
 } | null> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) return null;
+
   if (isDatabaseConfigured()) {
     try {
       const parsed = await getAppState<{ username?: string; password?: string }>(
-        DB_BMB_CREDENTIALS_KEY
+        dbCredentialsKey(validDeviceId)
       );
       if (parsed?.username?.trim() && parsed.password) {
         return { username: parsed.username.trim(), password: parsed.password };
@@ -186,7 +277,7 @@ async function readSavedBookMeBusCredentialsOnly(): Promise<{
   }
 
   try {
-    const raw = await fs.readFile(BMB_CREDENTIALS_PATH, "utf8");
+    const raw = await fs.readFile(deviceCredentialsPath(validDeviceId), "utf8");
     const parsed = JSON.parse(raw) as { username?: string; password?: string };
     if (parsed.username?.trim() && parsed.password) {
       return { username: parsed.username.trim(), password: parsed.password };
@@ -197,11 +288,11 @@ async function readSavedBookMeBusCredentialsOnly(): Promise<{
   return null;
 }
 
-export async function readStoredBookMeBusCredentials(): Promise<{
+export async function readStoredBookMeBusCredentials(deviceId?: string | null): Promise<{
   username: string;
   password: string;
 } | null> {
-  const saved = await readSavedBookMeBusCredentialsOnly();
+  const saved = await readSavedBookMeBusCredentialsOnly(deviceId);
   if (saved) return saved;
 
   const envUser = process.env.BOOKMEBUS_USERNAME?.trim();
@@ -214,7 +305,8 @@ export async function readStoredBookMeBusCredentials(): Promise<{
 
 async function authenticateViaHttp(
   username: string,
-  password: string
+  password: string,
+  deviceId?: string | null
 ): Promise<{ ok: true; session: BookMeBusSessionData } | { ok: false; message: string }> {
   try {
     const loginPageRes = await fetch(`${BOOKMEBUS_BASE_URL}/en/admin/sessions/new`, {
@@ -280,7 +372,7 @@ async function authenticateViaHttp(
       username: username.trim(),
       savedAt: new Date().toISOString(),
     };
-    await saveSession(session);
+    await saveSession(session, deviceId);
     return { ok: true, session };
   } catch (error) {
     return {
@@ -293,26 +385,28 @@ async function authenticateViaHttp(
   }
 }
 
-async function ensureSession(): Promise<
+async function ensureSession(deviceId?: string | null): Promise<
   { ok: true; session: BookMeBusSessionData } | { ok: false; message: string }
 > {
-  const existing = await readSession();
+  const existing = await readSession(deviceId);
   if (existing) {
     return { ok: true, session: existing };
   }
-  const creds = await readStoredBookMeBusCredentials();
+  const creds = await readStoredBookMeBusCredentials(deviceId);
   if (!creds) {
     return {
       ok: false,
       message: "Not logged into BookMeBus. Click 'Login / Connect BookMeBus' first.",
     };
   }
-  return authenticateViaHttp(creds.username, creds.password);
+  return authenticateViaHttp(creds.username, creds.password, deviceId);
 }
 
 async function refreshSessionOrRelogin(
-  session: BookMeBusSessionData
+  session: BookMeBusSessionData,
+  deviceId?: string | null
 ): Promise<{ ok: true; session: BookMeBusSessionData } | { ok: false; message: string }> {
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
   const sellRes = await fetch(`${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?cur_code=usd`, {
     headers: { Cookie: cookieHeader(session.cookies) },
     redirect: "manual",
@@ -327,33 +421,46 @@ async function refreshSessionOrRelogin(
       cookies: mergeCookies(session.cookies, sellRes),
       csrfToken,
     };
-    await saveSession(next);
+    await saveSession(next, deviceId);
     return { ok: true, session: next };
   }
 
   if (loc.includes("/sessions/new")) {
-    globalForBmb.__bmbSessionCache = undefined;
-    const creds = await readStoredBookMeBusCredentials();
+    clearCachedSession(scopeKey);
+    const creds = await readStoredBookMeBusCredentials(deviceId);
     if (!creds) {
       return {
         ok: false,
         message: "BookMeBus session expired. Please log in again.",
       };
     }
-    return authenticateViaHttp(creds.username, creds.password);
+    return authenticateViaHttp(creds.username, creds.password, deviceId);
   }
 
   return { ok: true, session };
 }
 
-export async function getBookMeBusAuthStatus(): Promise<BookMeBusAuthStatus> {
+export async function getBookMeBusAuthStatus(
+  deviceId?: string | null
+): Promise<BookMeBusAuthStatus> {
   const hasEnvCredentials = Boolean(
     process.env.BOOKMEBUS_USERNAME?.trim() && process.env.BOOKMEBUS_PASSWORD?.trim()
   );
 
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) {
+    return {
+      hasSavedSession: false,
+      lastAuthenticatedAt: null,
+      usernameHint: null,
+      hasSavedCredentials: false,
+      hasEnvCredentials,
+    };
+  }
+
   const [savedCreds, sess] = await Promise.all([
-    readSavedBookMeBusCredentialsOnly(),
-    readSession(),
+    readSavedBookMeBusCredentialsOnly(validDeviceId),
+    readSession(validDeviceId),
   ]);
   const hasSavedCredentials = Boolean(savedCreds);
   const credUsernameHint = savedCreds?.username ?? null;
@@ -370,7 +477,8 @@ export async function getBookMeBusAuthStatus(): Promise<BookMeBusAuthStatus> {
 export async function loginBookMeBus(
   username: string,
   password: string,
-  rememberCredentials = true
+  rememberCredentials = true,
+  deviceId?: string | null
 ): Promise<{ authenticated: boolean; message: string }> {
   if (!username.trim() || !password) {
     return {
@@ -379,30 +487,44 @@ export async function loginBookMeBus(
     };
   }
 
-  return runExclusive(async () => {
-    const res = await authenticateViaHttp(username, password);
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) {
+    return {
+      authenticated: false,
+      message: "Missing or invalid device session identifier.",
+    };
+  }
+
+  return runExclusive(validDeviceId, async () => {
+    if (globalForBmb.__bmbWarmBrowser?.scopeKey === validDeviceId) {
+      const ctx = globalForBmb.__bmbWarmBrowser.context;
+      globalForBmb.__bmbWarmBrowser = undefined;
+      await ctx.close().catch(() => undefined);
+    }
+
+    const res = await authenticateViaHttp(username, password, validDeviceId);
     if (!res.ok) {
       return { authenticated: false, message: res.message };
     }
 
     if (isDatabaseConfigured()) {
       if (rememberCredentials) {
-        await setAppState(DB_BMB_CREDENTIALS_KEY, {
+        await setAppState(dbCredentialsKey(validDeviceId), {
           username: username.trim(),
           password,
         });
       } else {
-        await deleteAppState(DB_BMB_CREDENTIALS_KEY).catch(() => undefined);
+        await deleteAppState(dbCredentialsKey(validDeviceId)).catch(() => undefined);
       }
     } else if (rememberCredentials) {
-      await fs.mkdir(AUTH_DIR, { recursive: true });
+      await fs.mkdir(deviceAuthDir(validDeviceId), { recursive: true });
       await fs.writeFile(
-        BMB_CREDENTIALS_PATH,
+        deviceCredentialsPath(validDeviceId),
         JSON.stringify({ username: username.trim(), password }, null, 2),
         "utf8"
       );
     } else {
-      await fs.rm(BMB_CREDENTIALS_PATH, { force: true }).catch(() => undefined);
+      await fs.rm(deviceCredentialsPath(validDeviceId), { force: true }).catch(() => undefined);
     }
 
     return {
@@ -412,23 +534,28 @@ export async function loginBookMeBus(
   });
 }
 
-export async function disconnectBookMeBusSession(): Promise<void> {
-  globalForBmb.__bmbSessionCache = undefined;
-  return runExclusive(async () => {
-    if (globalForBmb.__bmbWarmBrowser) {
+export async function disconnectBookMeBusSession(deviceId?: string | null): Promise<void> {
+  const validDeviceId = resolveDeviceScope(deviceId);
+  if (!validDeviceId) return;
+
+  clearCachedSession(validDeviceId);
+  return runExclusive(validDeviceId, async () => {
+    if (globalForBmb.__bmbWarmBrowser?.scopeKey === validDeviceId) {
       const ctx = globalForBmb.__bmbWarmBrowser.context;
       globalForBmb.__bmbWarmBrowser = undefined;
       await ctx.close().catch(() => undefined);
     }
     if (isDatabaseConfigured()) {
       await Promise.all([
-        deleteAppState(DB_BMB_SESSION_KEY).catch(() => undefined),
-        deleteAppState(DB_BMB_CREDENTIALS_KEY).catch(() => undefined),
+        deleteAppState(dbSessionKey(validDeviceId)).catch(() => undefined),
+        deleteAppState(dbCredentialsKey(validDeviceId)).catch(() => undefined),
       ]);
     }
-    await fs.rm(BMB_SESSION_PATH, { force: true }).catch(() => undefined);
-    await fs.rm(BMB_CREDENTIALS_PATH, { force: true }).catch(() => undefined);
-    await fs.rm(BMB_USER_DATA_DIR, { recursive: true, force: true }).catch(() => undefined);
+    await fs.rm(deviceSessionPath(validDeviceId), { force: true }).catch(() => undefined);
+    await fs.rm(deviceCredentialsPath(validDeviceId), { force: true }).catch(() => undefined);
+    await fs
+      .rm(deviceUserDataDir(validDeviceId), { recursive: true, force: true })
+      .catch(() => undefined);
   });
 }
 
@@ -553,12 +680,12 @@ function parseReservationsHtml(html: string): LiveBookMeBusTransaction[] {
 /**
  * Fetches live BookMeBus reservations from /en/admin/reservations.
  */
-export async function fetchLiveBookMeBusTransactions(): Promise<{
+export async function fetchLiveBookMeBusTransactions(deviceId?: string | null): Promise<{
   ok: boolean;
   transactions: LiveBookMeBusTransaction[];
   message?: string;
 }> {
-  const auth = await ensureSession();
+  const auth = await ensureSession(deviceId);
   if (!auth.ok) {
     return { ok: false, transactions: [], message: auth.message };
   }
@@ -572,7 +699,7 @@ export async function fetchLiveBookMeBusTransactions(): Promise<{
     });
 
     if (res.status >= 300 && (res.headers.get("location") ?? "").includes("/sessions/new")) {
-      const relogin = await refreshSessionOrRelogin(activeSession);
+      const relogin = await refreshSessionOrRelogin(activeSession, deviceId);
       if (!relogin.ok) {
         return { ok: false, transactions: [], message: relogin.message };
       }
@@ -702,9 +829,11 @@ export interface BookMeBusExecutionResult {
 async function executeBookMeBusViaHttp(
   item: BookMeBusQueueItem,
   dryRun: boolean,
-  startedAt: number
+  startedAt: number,
+  deviceId?: string | null
 ): Promise<BookMeBusExecutionResult> {
-  const auth = await ensureSession();
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
+  const auth = await ensureSession(deviceId);
   if (!auth.ok) {
     return {
       status: "failed",
@@ -715,7 +844,7 @@ async function executeBookMeBusViaHttp(
 
   let session = auth.session;
   if (!session.csrfToken) {
-    const refreshed = await refreshSessionOrRelogin(session);
+    const refreshed = await refreshSessionOrRelogin(session, deviceId);
     if (!refreshed.ok) {
       return {
         status: "failed",
@@ -740,8 +869,8 @@ async function executeBookMeBusViaHttp(
   });
 
   if (isAuthRedirectOrDenied(tripsRes)) {
-    globalForBmb.__bmbSessionCache = undefined;
-    const refreshed = await refreshSessionOrRelogin(session);
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, deviceId);
     if (!refreshed.ok) {
       return {
         status: "failed",
@@ -842,8 +971,8 @@ async function executeBookMeBusViaHttp(
   });
 
   if (isAuthRedirectOrDenied(layoutRes)) {
-    globalForBmb.__bmbSessionCache = undefined;
-    const refreshed = await refreshSessionOrRelogin(session);
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, deviceId);
     if (!refreshed.ok) {
       return {
         status: "failed",
@@ -1035,8 +1164,8 @@ async function executeBookMeBusViaHttp(
     (/authenticity|csrf/i.test(createText) || (!createJson.error && !createJson.message));
 
   if (isAuthRedirectOrDenied(createRes) || isCsrfError422) {
-    globalForBmb.__bmbSessionCache = undefined;
-    const refreshed = await refreshSessionOrRelogin(session);
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, deviceId);
     if (!refreshed.ok) {
       return {
         status: "failed",
@@ -1072,7 +1201,7 @@ async function executeBookMeBusViaHttp(
   }
 
   if (!obfuscatedId) {
-    const listCheck = await fetchLiveBookMeBusTransactions();
+    const listCheck = await fetchLiveBookMeBusTransactions(deviceId);
     const match = listCheck.transactions.find(
       (t) =>
         (reservationNumber && t.reservationNo === reservationNumber) ||
@@ -1143,25 +1272,30 @@ async function executeBookMeBusViaHttp(
   };
 }
 
-async function getWarmVisualPage(): Promise<Page> {
+async function getWarmVisualPage(scopeKey: string): Promise<Page> {
   const existing = globalForBmb.__bmbWarmBrowser;
-  if (existing && !existing.page.isClosed()) {
+  if (existing && existing.scopeKey === scopeKey && !existing.page.isClosed()) {
     return existing.page;
+  }
+  if (existing) {
+    globalForBmb.__bmbWarmBrowser = undefined;
+    await existing.context.close().catch(() => undefined);
   }
   if (process.env.VERCEL === "1") {
     throw new Error(
       "Show Browser Window mode is not available on Vercel Serverless. Uncheck 'Show Browser Window' to use fast REST API mode."
     );
   }
-  await fs.mkdir(BMB_USER_DATA_DIR, { recursive: true });
+  const userDataDir = deviceUserDataDir(scopeKey);
+  await fs.mkdir(userDataDir, { recursive: true });
   const playwrightModule = "playwright";
   const { chromium } = (await import(playwrightModule)) as typeof import("playwright");
-  const context = await chromium.launchPersistentContext(BMB_USER_DATA_DIR, {
+  const context = await chromium.launchPersistentContext(userDataDir, {
     headless: false,
     viewport: { width: 1360, height: 900 },
   });
   const page = context.pages()[0] ?? (await context.newPage());
-  const state: WarmBmbBrowser = { context, page };
+  const state: WarmBmbBrowser = { context, page, scopeKey };
   globalForBmb.__bmbWarmBrowser = state;
   context.on("close", () => {
     if (globalForBmb.__bmbWarmBrowser === state) {
@@ -1174,10 +1308,12 @@ async function getWarmVisualPage(): Promise<Page> {
 async function executeBookMeBusVisualPlaywright(
   item: BookMeBusQueueItem,
   dryRun: boolean,
-  startedAt: number
+  startedAt: number,
+  deviceId?: string | null
 ): Promise<BookMeBusExecutionResult> {
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
   try {
-    const page = await getWarmVisualPage();
+    const page = await getWarmVisualPage(scopeKey);
     const targetUrl = buildBookMeBusSellTicketsUrl(
       item.bookmebusDate,
       item.fromId,
@@ -1186,7 +1322,7 @@ async function executeBookMeBusVisualPlaywright(
     await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
 
     if (page.url().includes("/sessions/new")) {
-      const creds = await readStoredBookMeBusCredentials();
+      const creds = await readStoredBookMeBusCredentials(deviceId);
       if (!creds) {
         return {
           status: "failed",
@@ -1359,7 +1495,8 @@ async function executeBookMeBusVisualPlaywright(
  */
 export async function executeBookMeBusBooking(
   item: BookMeBusQueueItem,
-  options: ExecutionOptions = {}
+  options: ExecutionOptions = {},
+  deviceId?: string | null
 ): Promise<BookMeBusExecutionResult> {
   const startedAt = Date.now();
 
@@ -1380,12 +1517,15 @@ export async function executeBookMeBusBooking(
 
   const dryRun = Boolean(options.dryRun);
   const headless = options.headless ?? true;
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
 
   if (headless) {
-    return runExclusive(() => executeBookMeBusViaHttp(item, dryRun, startedAt));
+    return runExclusive(scopeKey, () => executeBookMeBusViaHttp(item, dryRun, startedAt, deviceId));
   }
 
-  return runExclusive(() => executeBookMeBusVisualPlaywright(item, dryRun, startedAt));
+  return runExclusive(scopeKey, () =>
+    executeBookMeBusVisualPlaywright(item, dryRun, startedAt, deviceId)
+  );
 }
 
 function stripHtmlPreserveLines(html: string): string {
@@ -1424,7 +1564,10 @@ function rewriteRelativeMediaUrls(html: string): string {
  * Fetches a BookMeBus reservation's 80mm receipt HTML plus full detail fields
  * (Phone, Secondary Phone, Description, Pickup) for Driver-Friendly 80mm printing.
  */
-export async function fetchBookMeBusPrintData(idOrNumber: string): Promise<{
+export async function fetchBookMeBusPrintData(
+  idOrNumber: string,
+  deviceId?: string | null
+): Promise<{
   ok: boolean;
   data?: BookMeBusPrintData;
   message?: string;
@@ -1434,12 +1577,12 @@ export async function fetchBookMeBusPrintData(idOrNumber: string): Promise<{
     return { ok: false, message: "Reservation ID or number is required." };
   }
 
-  const auth = await ensureSession();
+  const auth = await ensureSession(deviceId);
   if (!auth.ok) {
     return { ok: false, message: auth.message };
   }
 
-  const refreshed = await refreshSessionOrRelogin(auth.session);
+  const refreshed = await refreshSessionOrRelogin(auth.session, deviceId);
   if (!refreshed.ok) {
     return { ok: false, message: refreshed.message };
   }

@@ -1,17 +1,27 @@
-import { connection, NextRequest } from "next/server";
+import { connection, NextRequest, NextResponse } from "next/server";
 import {
   disconnectBookMeBusSession,
   getBookMeBusAuthStatus,
   loginBookMeBus,
   readStoredBookMeBusCredentials,
 } from "@/lib/bookmebus-bot";
+import {
+  NO_STORE_PRIVATE_HEADERS,
+  generateDeviceId,
+  getDeviceIdFromRequest,
+  setDeviceIdCookie,
+} from "@/lib/device-session";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
-  return Response.json(await getBookMeBusAuthStatus());
+  const deviceId = getDeviceIdFromRequest(request);
+  return NextResponse.json(await getBookMeBusAuthStatus(deviceId), {
+    headers: NO_STORE_PRIVATE_HEADERS,
+  });
 }
 
 export async function POST(request: NextRequest) {
+  const existingDeviceId = getDeviceIdFromRequest(request);
   let username = "";
   let password = "";
   let rememberCredentials = true;
@@ -32,27 +42,41 @@ export async function POST(request: NextRequest) {
   }
 
   if (!username || !password) {
-    const stored = await readStoredBookMeBusCredentials();
+    const stored = await readStoredBookMeBusCredentials(existingDeviceId);
     if (!stored) {
-      return Response.json(
+      return NextResponse.json(
         {
           authenticated: false,
           message: "Please enter your BookMeBus username and password.",
-          status: await getBookMeBusAuthStatus(),
+          status: await getBookMeBusAuthStatus(existingDeviceId),
         },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_PRIVATE_HEADERS }
       );
     }
     username = stored.username;
     password = stored.password;
   }
 
-  const result = await loginBookMeBus(username, password, rememberCredentials);
-  const status = await getBookMeBusAuthStatus();
-  return Response.json({ ...result, status }, { status: result.authenticated ? 200 : 401 });
+  const deviceId = existingDeviceId ?? generateDeviceId();
+  const result = await loginBookMeBus(username, password, rememberCredentials, deviceId);
+  const status = await getBookMeBusAuthStatus(deviceId);
+  const response = NextResponse.json(
+    { ...result, status },
+    { status: result.authenticated ? 200 : 401, headers: NO_STORE_PRIVATE_HEADERS }
+  );
+  if (result.authenticated) {
+    setDeviceIdCookie(response, deviceId, request);
+  }
+  return response;
 }
 
-export async function DELETE() {
-  await disconnectBookMeBusSession();
-  return Response.json({ disconnected: true, status: await getBookMeBusAuthStatus() });
+export async function DELETE(request: NextRequest) {
+  const deviceId = getDeviceIdFromRequest(request);
+  if (deviceId) {
+    await disconnectBookMeBusSession(deviceId);
+  }
+  return NextResponse.json(
+    { disconnected: true, status: await getBookMeBusAuthStatus(deviceId) },
+    { headers: NO_STORE_PRIVATE_HEADERS }
+  );
 }

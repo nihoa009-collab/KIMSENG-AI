@@ -4,12 +4,14 @@ import {
   getBookMeBusBookingById,
   saveBookMeBusBookingUpdate,
 } from "@/lib/bookmebus-store";
+import { getDeviceIdFromRequest } from "@/lib/device-session";
 import type { ExecutionOptions } from "@/types/booking";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const { id } = await context.params;
+  const deviceId = getDeviceIdFromRequest(request);
   const booking = await getBookMeBusBookingById(id);
 
   if (!booking) {
@@ -27,7 +29,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     options = {};
   }
 
-  const result = await executeBookMeBusBooking(booking, options);
+  const result = await executeBookMeBusBooking(booking, options, deviceId);
   const updated = await saveBookMeBusBookingUpdate(booking, {
     status: result.status,
     statusMessage: result.message,

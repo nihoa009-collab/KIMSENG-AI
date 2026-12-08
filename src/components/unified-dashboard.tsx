@@ -1607,7 +1607,8 @@ export function UnifiedDashboard({
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   Sign in with your <span className="font-mono">admin.kimsengexpress.com</span>{" "}
-                  account. Credentials stay locally on this PC only.
+                  account. Your login session is bound to this browser/device only and will not
+                  affect other users.
                 </p>
               </div>
               <button
@@ -1722,8 +1723,9 @@ export function UnifiedDashboard({
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   Sign in with your{" "}
-                  <span className="font-mono">kimsengexpress.bookmebus.com</span> account.
-                  Credentials stay locally on this PC only.
+                  <span className="font-mono">kimsengexpress.bookmebus.com</span> account. Your
+                  login session is bound to this browser/device only and will not affect other
+                  users.
                 </p>
               </div>
               <button

@@ -1,4 +1,5 @@
-import { connection, NextRequest } from "next/server";
+import { connection, NextRequest, NextResponse } from "next/server";
+import { NO_STORE_PRIVATE_HEADERS, getDeviceIdFromRequest } from "@/lib/device-session";
 import { fetchLiveTransactions } from "@/lib/kimseng-bot";
 import {
   clearTransactionHistory,
@@ -7,9 +8,9 @@ import {
   restoreTransactionHistory,
 } from "@/lib/store";
 
-async function buildFilteredTransactionsResponse() {
+async function buildFilteredTransactionsResponse(deviceId: string | null) {
   const [txResult, clearState] = await Promise.all([
-    fetchLiveTransactions(30),
+    fetchLiveTransactions(30, deviceId),
     getTransactionClearState(),
   ]);
   const visible = filterVisibleTransactions(txResult.transactions, clearState);
@@ -22,17 +23,23 @@ async function buildFilteredTransactionsResponse() {
   };
 }
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
-  return Response.json(await buildFilteredTransactionsResponse());
+  const deviceId = getDeviceIdFromRequest(request);
+  return NextResponse.json(await buildFilteredTransactionsResponse(deviceId), {
+    headers: NO_STORE_PRIVATE_HEADERS,
+  });
 }
 
 export async function DELETE(request: NextRequest) {
+  const deviceId = getDeviceIdFromRequest(request);
   const action = request.nextUrl.searchParams.get("action");
 
   if (action === "restore") {
     await restoreTransactionHistory();
-    return Response.json(await buildFilteredTransactionsResponse());
+    return NextResponse.json(await buildFilteredTransactionsResponse(deviceId), {
+      headers: NO_STORE_PRIVATE_HEADERS,
+    });
   }
 
   let bookingIds: string[] = [];
@@ -54,7 +61,7 @@ export async function DELETE(request: NextRequest) {
   }
 
   if (bookingIds.length === 0) {
-    const txResult = await fetchLiveTransactions(30);
+    const txResult = await fetchLiveTransactions(30, deviceId);
     bookingIds = txResult.transactions.map((t) => t.bookingId);
     latestCreatedAt = txResult.transactions.reduce(
       (max, t) => Math.max(max, t.createdAt),
@@ -63,5 +70,7 @@ export async function DELETE(request: NextRequest) {
   }
 
   await clearTransactionHistory(bookingIds, latestCreatedAt);
-  return Response.json(await buildFilteredTransactionsResponse());
+  return NextResponse.json(await buildFilteredTransactionsResponse(deviceId), {
+    headers: NO_STORE_PRIVATE_HEADERS,
+  });
 }

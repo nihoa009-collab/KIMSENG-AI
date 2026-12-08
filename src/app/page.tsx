@@ -11,6 +11,7 @@ import {
   listBookMeBusBookings,
 } from "@/lib/bookmebus-store";
 import { getDatabaseStorageStats } from "@/lib/db";
+import { getDeviceIdFromServerCookies } from "@/lib/device-session";
 import { fetchLiveTransactions, getAuthStatus } from "@/lib/kimseng-bot";
 import {
   filterVisibleTransactions,
@@ -20,6 +21,7 @@ import {
 
 async function DashboardDataLoader() {
   await connection();
+  const deviceId = await getDeviceIdFromServerCookies();
   const [
     kimsengBookings,
     kimsengAuth,
@@ -32,12 +34,12 @@ async function DashboardDataLoader() {
     dbStats,
   ] = await Promise.all([
     listBookings(),
-    getAuthStatus(),
-    fetchLiveTransactions(30),
+    getAuthStatus(deviceId),
+    fetchLiveTransactions(30, deviceId),
     getTransactionClearState(),
     listBookMeBusBookings(),
-    getBookMeBusAuthStatus(),
-    fetchLiveBookMeBusTransactions(),
+    getBookMeBusAuthStatus(deviceId),
+    fetchLiveBookMeBusTransactions(deviceId),
     getBookMeBusTxClearState(),
     getDatabaseStorageStats().catch(() => undefined),
   ]);

@@ -1,4 +1,10 @@
-import { connection, NextRequest } from "next/server";
+import { connection, NextRequest, NextResponse } from "next/server";
+import {
+  NO_STORE_PRIVATE_HEADERS,
+  generateDeviceId,
+  getDeviceIdFromRequest,
+  setDeviceIdCookie,
+} from "@/lib/device-session";
 import {
   disconnectKimsengSession,
   getAuthStatus,
@@ -6,13 +12,15 @@ import {
   readStoredCredentials,
 } from "@/lib/kimseng-bot";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
-  const status = await getAuthStatus();
-  return Response.json(status);
+  const deviceId = getDeviceIdFromRequest(request);
+  const status = await getAuthStatus(deviceId);
+  return NextResponse.json(status, { headers: NO_STORE_PRIVATE_HEADERS });
 }
 
 export async function POST(request: NextRequest) {
+  const existingDeviceId = getDeviceIdFromRequest(request);
   let email = "";
   let password = "";
   let rememberCredentials = true;
@@ -33,29 +41,43 @@ export async function POST(request: NextRequest) {
   }
 
   if (!email || !password) {
-    const stored = await readStoredCredentials();
+    const stored = await readStoredCredentials(existingDeviceId);
     if (!stored) {
-      const status = await getAuthStatus();
-      return Response.json(
+      const status = await getAuthStatus(existingDeviceId);
+      return NextResponse.json(
         {
           authenticated: false,
           message: "Please enter your Kimseng Express email and password.",
           status,
         },
-        { status: 400 }
+        { status: 400, headers: NO_STORE_PRIVATE_HEADERS }
       );
     }
     email = stored.email;
     password = stored.password;
   }
 
-  const result = await loginWithKimsengCredentials(email, password, rememberCredentials);
-  const status = await getAuthStatus();
-  return Response.json({ ...result, status }, { status: result.authenticated ? 200 : 401 });
+  const deviceId = existingDeviceId ?? generateDeviceId();
+  const result = await loginWithKimsengCredentials(email, password, rememberCredentials, deviceId);
+  const status = await getAuthStatus(deviceId);
+  const response = NextResponse.json(
+    { ...result, status },
+    { status: result.authenticated ? 200 : 401, headers: NO_STORE_PRIVATE_HEADERS }
+  );
+  if (result.authenticated) {
+    setDeviceIdCookie(response, deviceId, request);
+  }
+  return response;
 }
 
-export async function DELETE() {
-  await disconnectKimsengSession();
-  const status = await getAuthStatus();
-  return Response.json({ disconnected: true, status });
+export async function DELETE(request: NextRequest) {
+  const deviceId = getDeviceIdFromRequest(request);
+  if (deviceId) {
+    await disconnectKimsengSession(deviceId);
+  }
+  const status = await getAuthStatus(deviceId);
+  return NextResponse.json(
+    { disconnected: true, status },
+    { headers: NO_STORE_PRIVATE_HEADERS }
+  );
 }

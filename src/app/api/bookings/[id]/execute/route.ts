@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { getDeviceIdFromRequest } from "@/lib/device-session";
 import { executeKimsengBooking } from "@/lib/kimseng-bot";
 import { getBookingById, saveBookingUpdate } from "@/lib/store";
 import type { ExecutionOptions } from "@/types/booking";
@@ -7,6 +8,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 export async function POST(request: NextRequest, context: RouteContext) {
   const { id } = await context.params;
+  const deviceId = getDeviceIdFromRequest(request);
   const booking = await getBookingById(id);
 
   if (!booking) {
@@ -24,7 +26,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
     options = {};
   }
 
-  const result = await executeKimsengBooking(booking, options);
+  const result = await executeKimsengBooking(booking, options, deviceId);
   const updated = await saveBookingUpdate(booking, {
     status: result.status,
     statusMessage: result.message,
