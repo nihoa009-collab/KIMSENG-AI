@@ -5,7 +5,10 @@
   window.__ksDriverPrintInstalled = true;
 
   var PRESETS_KEY = "ks_driver_print_presets_v1";
-  var FONT_SIZE_KEY = "ks_driver_print_font_size_v1";
+  var FONT_SIZE_KEY = "ks_driver_print_font_size_v2";
+  var PRINT_INTENT_KEY = "ks_driver_print_intent_v1";
+  var DBLCLICK_WINDOW_MS = 300;
+  var PRINT_INTENT_TTL_MS = 10000;
   var DEFAULT_PRESETS = [
     "ចាំច្រមុះជ្រូកស្ទឹងមានជ័យ",
     "ចាំតេឡាហួសស្ពានដែក",
@@ -25,6 +28,193 @@
 
   var lastPrintToken = "";
   var nativePrint = window.print.bind(window);
+  var pendingPrintIntent = null;
+  var pendingClick = null;
+  var bypassingClickEl = null;
+  var toastTimerId = null;
+
+  function armPrintIntent(mode) {
+    var payload = {
+      mode: mode === "custom" ? "custom" : "original",
+      expiresAt: Date.now() + PRINT_INTENT_TTL_MS
+    };
+    pendingPrintIntent = payload;
+    try {
+      window.localStorage.setItem(PRINT_INTENT_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore
+    }
+  }
+
+  function consumePrintIntent() {
+    var now = Date.now();
+    var resolved = null;
+    if (pendingPrintIntent && pendingPrintIntent.expiresAt > now) {
+      resolved = pendingPrintIntent.mode;
+    }
+    pendingPrintIntent = null;
+
+    try {
+      var raw = window.localStorage.getItem(PRINT_INTENT_KEY);
+      window.localStorage.removeItem(PRINT_INTENT_KEY);
+      if (!resolved && raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && Number(parsed.expiresAt) > now) {
+          resolved = parsed.mode === "custom" ? "custom" : "original";
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return resolved || "original";
+  }
+
+  function hideDriverPrintToast() {
+    if (toastTimerId) {
+      window.clearTimeout(toastTimerId);
+      toastTimerId = null;
+    }
+    var existing = document.getElementById("ks-dp-toast");
+    if (existing) existing.remove();
+  }
+
+  function showDriverPrintToast(message) {
+    if (!document.body) return;
+    hideDriverPrintToast();
+    var toast = document.createElement("div");
+    toast.id = "ks-dp-toast";
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    toastTimerId = window.setTimeout(hideDriverPrintToast, 2500);
+  }
+
+  function findBookMeBusPrintTrigger(target) {
+    var node = target;
+    if (!node) return null;
+    if (node.nodeType !== 1) {
+      node = node.parentElement;
+    }
+    if (!node || typeof node.closest !== "function") return null;
+    if (node.closest("#ks-dp-overlay")) return null;
+
+    var el = node.closest(
+      'a, button, input[type="button"], input[type="submit"], [role="button"], .btn, [onclick]'
+    );
+    if (!el || el.closest("#ks-dp-overlay")) return null;
+    if (el.disabled || el.getAttribute("aria-disabled") === "true") return null;
+
+    var attrBlob = [
+      el.getAttribute("href") || "",
+      el.getAttribute("data-url") || "",
+      el.getAttribute("data-href") || "",
+      el.getAttribute("data-target") || "",
+      el.getAttribute("onclick") || ""
+    ].join(" ");
+    if (/reservation_printings|print[_-]?ticket|window\.print|\bprint\b/i.test(attrBlob)) {
+      return el;
+    }
+
+    var idAndClass =
+      (el.id || "") + " " + (typeof el.className === "string" ? el.className : "");
+    if (/(?:^|[-_\s])print(?:[-_\s]|$)|printer/i.test(idAndClass)) {
+      return el;
+    }
+
+    var ariaOrTitle =
+      (el.getAttribute("title") || "") + " " + (el.getAttribute("aria-label") || "");
+    if (/\bprint\b|ព្រីន|បោះពុម្ព/i.test(ariaOrTitle)) {
+      return el;
+    }
+
+    if (
+      el.querySelector(
+        'i[class*="print"], span[class*="print"], svg[class*="print"], [data-icon*="print"]'
+      )
+    ) {
+      return el;
+    }
+
+    var rawText =
+      el.tagName === "INPUT"
+        ? el.value || ""
+        : el.textContent || "";
+    var normalizedText = rawText.replace(/\s+/g, " ").trim();
+    if (
+      normalizedText.length > 0 &&
+      normalizedText.length <= 40 &&
+      (/\b(?:re)?print(?:\s+(?:ticket|receipt))?\b/i.test(normalizedText) ||
+        /ព្រីន|បោះពុម្ព/.test(normalizedText))
+    ) {
+      return el;
+    }
+
+    return null;
+  }
+
+  function dispatchOriginalClick(el) {
+    bypassingClickEl = el;
+    try {
+      el.click();
+    } finally {
+      bypassingClickEl = null;
+    }
+  }
+
+  document.addEventListener(
+    "click",
+    function (e) {
+      if (!e.isTrusted || bypassingClickEl || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey) {
+        return;
+      }
+
+      var trigger = findBookMeBusPrintTrigger(e.target);
+      if (!trigger) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+
+      if (pendingClick && pendingClick.el === trigger) {
+        window.clearTimeout(pendingClick.timerId);
+        pendingClick = null;
+        armPrintIntent("custom");
+        showDriverPrintToast("Opening 80mm Driver Print...");
+        dispatchOriginalClick(trigger);
+        return;
+      }
+
+      if (pendingClick) {
+        window.clearTimeout(pendingClick.timerId);
+        pendingClick = null;
+      }
+
+      var timerId = window.setTimeout(function () {
+        pendingClick = null;
+        armPrintIntent("original");
+        dispatchOriginalClick(trigger);
+      }, DBLCLICK_WINDOW_MS);
+
+      pendingClick = {
+        el: trigger,
+        timerId: timerId
+      };
+    },
+    true
+  );
+
+  document.addEventListener(
+    "dblclick",
+    function (e) {
+      if (!e.isTrusted) return;
+      if (findBookMeBusPrintTrigger(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+      }
+    },
+    true
+  );
 
   function captureTokenFromUrl(url) {
     if (!url || typeof url !== "string") return;
@@ -295,43 +485,183 @@
     return m && m[1] ? m[1] : "";
   }
 
+  var COMPACT_PAGE_STYLE_ID = "ks-dp-compact-page-style";
+
   function removeInjectedRows(root) {
-    var existing = root.querySelectorAll("tr.ks-driver-print-row");
+    if (!root) return;
+    var existing = root.querySelectorAll("tr.ks-driver-print-row, .ks-driver-print-top");
     for (var i = 0; i < existing.length; i++) {
       existing[i].remove();
     }
   }
 
-  function findThankYouRow(root) {
-    var rows = root.querySelectorAll("tr");
-    for (var i = 0; i < rows.length; i++) {
-      var row = rows[i];
-      if (row.classList.contains("ks-driver-print-row")) continue;
-      var text = row.textContent || "";
-      var html = row.innerHTML || "";
-      if (
-        /Thank\s*you|សូមអរគុណ/i.test(text) ||
-        /reservation_qr_codes|qr_code/i.test(html)
-      ) {
-        return row;
-      }
+  function clearRootModifications(root) {
+    if (!root) return;
+    removeInjectedRows(root);
+    root.classList.remove("ks-driver-compact");
+    var hiddenEls = root.querySelectorAll(".ks-driver-hidden-qr, .ks-driver-hidden-spacer");
+    for (var i = 0; i < hiddenEls.length; i++) {
+      hiddenEls[i].classList.remove("ks-driver-hidden-qr", "ks-driver-hidden-spacer");
     }
-    return null;
   }
 
-  function buildDriverRowElement(doc, phoneText, locationText, fontSizePx) {
+  function disableCompactPrintPageStyle() {
+    if (document.documentElement) {
+      document.documentElement.classList.remove("ks-driver-compact-print");
+    }
+    if (document.body) {
+      document.body.classList.remove("ks-driver-compact-print");
+    }
+    var styleEl = document.getElementById(COMPACT_PAGE_STYLE_ID);
+    if (styleEl) {
+      styleEl.remove();
+    }
+  }
+
+  function enableCompactPrintPageStyle() {
+    disableCompactPrintPageStyle();
+    if (document.documentElement) {
+      document.documentElement.classList.add("ks-driver-compact-print");
+    }
+    if (document.body) {
+      document.body.classList.add("ks-driver-compact-print");
+    }
+    var styleEl = document.createElement("style");
+    styleEl.id = COMPACT_PAGE_STYLE_ID;
+    styleEl.textContent =
+      "@media print { @page { margin: 0mm 1.5mm 2mm 1.5mm !important; } }";
+    (document.head || document.documentElement).appendChild(styleEl);
+  }
+
+  function restoreOriginalReceipt(root) {
+    clearRootModifications(root);
+    disableCompactPrintPageStyle();
+  }
+
+  function hideQrCodeInRoot(root) {
+    if (!root) return;
+    var candidates = root.querySelectorAll("img, canvas, svg");
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      var src = el.getAttribute("src") || "";
+      var alt = el.getAttribute("alt") || "";
+      var id = el.id || "";
+      var cls = typeof el.className === "string" ? el.className : "";
+      var parent = el.parentElement;
+      var parentMeta = parent
+        ? (parent.id || "") +
+          " " +
+          (typeof parent.className === "string" ? parent.className : "")
+        : "";
+
+      if (/\blogo\b|logo-gray/i.test(cls + " " + src + " " + alt)) {
+        continue;
+      }
+
+      var meta = src + " " + alt + " " + id + " " + cls + " " + parentMeta;
+      if (!/reservation_qr_codes|qr[_-]?code|\bqr\b/i.test(meta)) {
+        continue;
+      }
+
+      var row = typeof el.closest === "function" ? el.closest("tr") : null;
+      if (row) {
+        var rowText = (row.textContent || "").replace(/\s+/g, " ").trim();
+        if (!/Thank\s*you|សូមអរគុណ|Reservation|Seat|Amount/i.test(rowText)) {
+          row.classList.add("ks-driver-hidden-qr");
+          continue;
+        }
+      }
+
+      el.classList.add("ks-driver-hidden-qr");
+      if (parent && (parent.tagName === "DIV" || parent.tagName === "P")) {
+        var parentText = (parent.textContent || "").replace(/\s+/g, " ").trim();
+        if (!parentText) {
+          parent.classList.add("ks-driver-hidden-qr");
+        }
+      }
+      if (el.previousElementSibling && el.previousElementSibling.tagName === "BR") {
+        el.previousElementSibling.classList.add("ks-driver-hidden-qr");
+      }
+      if (el.nextElementSibling && el.nextElementSibling.tagName === "BR") {
+        el.nextElementSibling.classList.add("ks-driver-hidden-qr");
+      }
+    }
+
+    var rows = root.querySelectorAll("tr");
+    for (var r = 0; r < rows.length; r++) {
+      var tr = rows[r];
+      if (tr.classList.contains("ks-driver-hidden-qr")) continue;
+      var trHtml = tr.innerHTML || "";
+      var trText = (tr.textContent || "").replace(/[\s\u00a0]+/g, "");
+      if (
+        /reservation_qr_codes|qr[_-]?code/i.test(trHtml) &&
+        !trText
+      ) {
+        tr.classList.add("ks-driver-hidden-qr");
+      }
+    }
+  }
+
+  function compactTopSpacingInRoot(root) {
+    if (!root) return;
+    root.classList.add("ks-driver-compact");
+
+    var logoImg = findTopLogoAnchor(root);
+    if (!logoImg) return;
+
+    var logoRow = typeof logoImg.closest === "function" ? logoImg.closest("tr") : null;
+    if (logoRow) {
+      var prev = logoRow.previousElementSibling;
+      while (prev) {
+        var prevHasImg = Boolean(prev.querySelector("img"));
+        var prevText = (prev.textContent || "").replace(/[\s\u00a0]+/g, "");
+        if (!prev.classList.contains("ks-driver-print-row") && !prevHasImg && !prevText) {
+          prev.classList.add("ks-driver-hidden-spacer");
+        }
+        prev = prev.previousElementSibling;
+      }
+    }
+
+    if (logoImg.parentElement) {
+      var child = logoImg.previousElementSibling;
+      while (child) {
+        if (child.tagName === "BR") {
+          child.classList.add("ks-driver-hidden-spacer");
+        } else {
+          break;
+        }
+        child = child.previousElementSibling;
+      }
+    }
+  }
+
+  function findTopLogoAnchor(root) {
+    var imgs = root.querySelectorAll("img");
+    var fallbackImg = null;
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var src = img.getAttribute("src") || "";
+      var alt = img.getAttribute("alt") || "";
+      var cls = typeof img.className === "string" ? img.className : "";
+      if (/reservation_qr_codes|qr_code/i.test(src + " " + alt + " " + cls)) {
+        continue;
+      }
+      if (/logo/i.test(cls + " " + src + " " + alt)) {
+        return img;
+      }
+      if (!fallbackImg) {
+        fallbackImg = img;
+      }
+    }
+    return fallbackImg;
+  }
+
+  function buildDriverBoxElement(doc, phoneText, locationText, fontSizePx) {
     var cleanPhone = String(phoneText || "").trim();
     var cleanLocation = String(locationText || "").trim();
     if (!cleanPhone && !cleanLocation) return null;
 
-    var size = Math.min(28, Math.max(14, Number(fontSizePx) || 20));
-    var tr = doc.createElement("tr");
-    tr.className = "ks-driver-print-row";
-
-    var td = doc.createElement("td");
-    td.setAttribute("colspan", "5");
-    td.className = "ks-driver-cell";
-
+    var size = Math.min(28, Math.max(14, Number(fontSizePx) || 16));
     var box = doc.createElement("div");
     box.className = "ks-driver-box";
 
@@ -356,26 +686,75 @@
       box.appendChild(locDiv);
     }
 
+    return box;
+  }
+
+  function buildDriverRowElement(doc, phoneText, locationText, fontSizePx) {
+    var box = buildDriverBoxElement(doc, phoneText, locationText, fontSizePx);
+    if (!box) return null;
+
+    var tr = doc.createElement("tr");
+    tr.className = "ks-driver-print-row";
+
+    var td = doc.createElement("td");
+    td.setAttribute("colspan", "5");
+    td.className = "ks-driver-cell";
     td.appendChild(box);
     tr.appendChild(td);
     return tr;
   }
 
-  function injectDriverBoxIntoRoot(root, phoneText, locationText, fontSizePx) {
-    removeInjectedRows(root);
-    var rowEl = buildDriverRowElement(root.ownerDocument, phoneText, locationText, fontSizePx);
-    if (!rowEl) return;
+  function buildDriverTopBlockElement(doc, phoneText, locationText, fontSizePx) {
+    var box = buildDriverBoxElement(doc, phoneText, locationText, fontSizePx);
+    if (!box) return null;
 
-    var anchorRow = findThankYouRow(root);
-    if (anchorRow && anchorRow.parentNode) {
-      anchorRow.parentNode.insertBefore(rowEl, anchorRow);
-      return;
+    var wrap = doc.createElement("div");
+    wrap.className = "ks-driver-print-top";
+    wrap.appendChild(box);
+    return wrap;
+  }
+
+  function injectDriverBoxIntoRoot(root, phoneText, locationText, fontSizePx) {
+    clearRootModifications(root);
+    hideQrCodeInRoot(root);
+    compactTopSpacingInRoot(root);
+
+    var doc = root.ownerDocument;
+    var logoImg = findTopLogoAnchor(root);
+
+    if (logoImg) {
+      var logoRow = typeof logoImg.closest === "function" ? logoImg.closest("tr") : null;
+      if (logoRow && logoRow.parentNode) {
+        var rowEl = buildDriverRowElement(doc, phoneText, locationText, fontSizePx);
+        if (rowEl) {
+          logoRow.parentNode.insertBefore(rowEl, logoRow);
+        }
+        return;
+      }
+
+      if (logoImg.parentNode) {
+        var topEl = buildDriverTopBlockElement(doc, phoneText, locationText, fontSizePx);
+        if (topEl) {
+          logoImg.parentNode.insertBefore(topEl, logoImg);
+        }
+        return;
+      }
     }
 
     var mainTable = root.querySelector("main table") || root.querySelector("table");
-    if (mainTable) {
-      var tbody = mainTable.querySelector("tbody") || mainTable;
-      tbody.appendChild(rowEl);
+    var firstRow = mainTable ? mainTable.querySelector("tr") : null;
+    if (firstRow && firstRow.parentNode) {
+      var fallbackRow = buildDriverRowElement(doc, phoneText, locationText, fontSizePx);
+      if (fallbackRow) {
+        firstRow.parentNode.insertBefore(fallbackRow, firstRow);
+      }
+      return;
+    }
+
+    var fallbackTop = buildDriverTopBlockElement(doc, phoneText, locationText, fontSizePx);
+    if (fallbackTop) {
+      var container = root.querySelector("main") || root;
+      container.insertBefore(fallbackTop, container.firstChild);
     }
   }
 
@@ -408,7 +787,7 @@
     } catch {
       // ignore
     }
-    return 20;
+    return 16;
   }
 
   async function loadReservationDetails(token, printView) {
@@ -478,7 +857,7 @@
 
     var previewTitle = document.createElement("div");
     previewTitle.className = "ks-dp-ref-title";
-    previewTitle.textContent = "Live 80mm Preview (Above Thank you!)";
+    previewTitle.textContent = "Live 80mm Preview (Top of Logo)";
     var previewCard = document.createElement("div");
     previewCard.className = "ks-dp-preview-card";
     previewCard.innerHTML = printView.innerHTML;
@@ -506,7 +885,7 @@
     var locLabel = document.createElement("span");
     locLabel.className = "ks-dp-label";
     locLabel.style.marginBottom = "0";
-    locLabel.textContent = "Khmer Wait Location / Driver Note (Above Thank you!)";
+    locLabel.textContent = "Khmer Wait Location / Driver Note (Top of Logo)";
 
     var sizeWrap = document.createElement("div");
     sizeWrap.style.display = "flex";
@@ -698,6 +1077,14 @@
 
     function printWithDriverBox() {
       injectDriverBoxIntoRoot(printView, phoneInput.value, locTextarea.value, fontSize);
+      enableCompactPrintPageStyle();
+      window.addEventListener(
+        "afterprint",
+        function () {
+          disableCompactPrintPageStyle();
+        },
+        { once: true }
+      );
       cleanup();
       window.setTimeout(function () {
         nativePrint();
@@ -705,7 +1092,7 @@
     }
 
     function printOriginal() {
-      removeInjectedRows(printView);
+      restoreOriginalReceipt(printView);
       cleanup();
       window.setTimeout(function () {
         nativePrint();
@@ -732,6 +1119,9 @@
   }
 
   window.print = function () {
+    hideDriverPrintToast();
+    var intentMode = consumePrintIntent();
+
     var printView = document.querySelector(".print-view");
     var targetRoot =
       printView && (printView.innerHTML || "").trim().length > 0
@@ -743,7 +1133,12 @@
       /Reservation\s*No\.?:/i.test(html) ||
       (/Thank\s*you|សូមអរគុណ/i.test(html) && /Seat/i.test(html));
 
-    if (!targetRoot || !isPassengerReceipt) {
+    if (!targetRoot || !isPassengerReceipt || intentMode !== "custom") {
+      if (targetRoot) {
+        restoreOriginalReceipt(targetRoot);
+      } else {
+        disableCompactPrintPageStyle();
+      }
       return nativePrint();
     }
 

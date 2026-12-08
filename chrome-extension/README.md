@@ -1,6 +1,6 @@
 # KS Express — 80mm Driver Ticket Print (Chrome / Edge Extension)
 
-Adds a large, bold **Driver Phone + Khmer Wait Location** box directly above **`Thank you!`** whenever you print a passenger ticket on `https://kimsengexpress.bookmebus.com/`.
+Adds a large, bold **Driver Phone + Khmer Wait Location** box **at the top above the logo** whenever you print a passenger ticket on `https://kimsengexpress.bookmebus.com/`.
 
 ## Install in Chrome or Edge (3 Steps)
 
@@ -13,11 +13,15 @@ Adds a large, bold **Driver Phone + Khmer Wait Location** box directly above **`
 
 ## How It Works
 
-1. Open any reservation or sell a ticket on `https://kimsengexpress.bookmebus.com/` and click BookMeBus's normal **Print ticket** button.
-2. Instead of printing tiny text immediately, the **80mm Driver Print** preview pops up with:
+1. Open any reservation or sell a ticket on `https://kimsengexpress.bookmebus.com/`:
+   - **Single-click** BookMeBus's normal **Print ticket** button → prints the original BookMeBus receipt normally.
+   - **Double-click** BookMeBus's normal **Print ticket** button → opens the **80mm Driver Print** customization popup (default **`16px`**) instead of printing immediately.
+2. In the **80mm Driver Print** preview popup, you can edit:
    - **Driver Phone(s)** auto-formatted (`088 366 3318`), including extra phones found inside `Description`.
-   - **Khmer Wait Location** auto-detected with payment/office noise stripped—editable if you ever want to paste or adjust manually.
+   - **Khmer Wait Location** auto-detected with payment/office noise stripped—editable if you ever want to paste or adjust manually (with `16px` default font size, switchable to `20px` or `24px`).
    - **Quick Wait Location Chips** (click to insert, `+ Save Quick Chip` to save frequent spots).
    - **Original Description & Pickup** box right below so you can copy any part manually if needed.
-   - **Live 80mm Receipt Preview** showing the bold box right above `Thank you!`.
+   - **Live 80mm Receipt Preview** showing the bold box at the top above the logo, compact top spacing (~80% tighter margin above the logo), and the QR code removed to save thermal paper.
 3. Click **Print 80mm Ticket** (or press `Ctrl+Enter`).
+
+> **Note:** After pulling or updating the extension files, open `chrome://extensions` (or `edge://extensions`) and click the **Reload** icon on **KS Express — 80mm Driver Ticket Print** so the updated script takes effect.

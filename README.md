@@ -1,12 +1,11 @@
 # KS BOT — Unified Auto-Detect Booking Workspace
 
-KS BOT is a local Next.js automation dashboard for **Kimseng Express** (`https://admin.kimsengexpress.com`) and **BookMeBus** (`https://kimsengexpress.bookmebus.com`).
+KS BOT is a Next.js automation dashboard (deployed on Vercel `sin1` with Neon Postgres or local JSON fallback) for **Kimseng Express** (`https://admin.kimsengexpress.com`) and **BookMeBus** (`https://kimsengexpress.bookmebus.com`).
 
-Paste any supported booking message into the single **Input Booking Information** box and press **`Enter`** (`Ctrl+Enter` for a new line)—KS BOT automatically detects the input format, routes it to the target portal, executes via fast direct REST API calls (`~1–2s` in headless mode) or visible Playwright Chromium, and displays live transactions and conflict details.
+Paste any supported booking message into the single **Input Booking Information** box and press **`Enter`** (`Ctrl+Enter` for a new line)—KS BOT automatically detects the input format, routes it to the target portal, executes via fast direct REST API calls (`~1–2s` in headless mode) or visible Playwright Chromium, isolates login sessions per staff browser (`ks_device_id` cookie), and displays live transactions and conflict details.
 
 > **Pending / Next Tasks:**
-> - **Driver-Friendly Ticket Printing (Active — Awaiting Preferences):** Inspected BookMeBus receipt printing (`/en/admin/reservation_printings/:id`); awaiting confirmation on printer/paper size (80mm/58mm thermal vs. A4/A5), preferred approach (KS BOT built-in Driver Print, Chrome/Edge extension, or both), and required large/bold fields.
-> - **BookMeBus Departure List / Seat-Grid Features (API Discovered & Verified):** Exact UI path and JSON endpoints are now documented below—ready to build BookMeBus occupied-seat conflict info, an in-app seat grid, or 1-click full-van Driver Sheets.
+> - **BookMeBus Departure List / Seat-Grid Features (API Discovered & Verified):** Exact UI path and JSON endpoints are documented below—ready to build BookMeBus occupied-seat conflict info, an in-app seat grid, or 1-click full-van Driver Sheets.
 > - **Kimseng Live Table Improvements (Identified):** Increase `fetchLiveTransactions` row limit above `30` individual seat rows (so 14–15 seat van bookings don't push recent 1–2 seat bookings off the list), show `bookingNo` in the success banner, and keep live refresh aligned.
 > - **Khmer `SLY` Booking Support (Deferred):** See [`TODO.md`](./TODO.md) for message samples, open business-rule questions, and the cross-device continuation checklist.
 
@@ -74,9 +73,21 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - **Cambodia numbers** (`+855...`, `0...`) are filled directly into Mobile number and held.
 - **Foreign numbers** (non-`+855`) initially hold using **`012786000`**, then immediately update the held ticket's phone number to the customer's original international number.
 
-### 5. Live Activity & Persistent History Controls
+### 5. Live Activity, Persistent History & Multi-Staff Team Storage
 - **Kimseng Live**, **BookMeBus Live**, and merged **Booking Queue** tabs.
-- Persistent **Clear History** / **Restore All** backed by local JSON stores in `data/` (survives reloads without deleting portal data).
+- Persistent **Clear History** / **Restore All** backed by **Neon Postgres** when `DATABASE_URL`/`POSTGRES_URL` is configured (with automatic hourly pruning to stay within the 500 MB free tier; see [`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)), or local JSON stores in `data/` when running without Postgres.
+- **Per-Device Session Isolation (`src/lib/device-session.ts`):** Each staff browser gets an `HttpOnly` `ks_device_id` cookie isolating its own Kimseng Express and BookMeBus login sessions in `ks_app_state`.
+
+### 6. 80mm Driver Ticket Print (`src/lib/driver-print.ts`, `src/components/driver-print-modal.tsx`, `chrome-extension/` v1.1.2)
+- **Chrome / Edge Extension (`chrome-extension/`):**
+  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `run_at: document_start`); installable across unlimited staff PCs via **Load unpacked** or private distribution.
+  - **Single-click** BookMeBus's original **Print** button → prints the unmodified BookMeBus receipt normally.
+  - **Double-click** BookMeBus's original **Print** button → opens the **80mm Driver Print** customization modal before Chrome's native print dialog.
+- **Shared 80mm Receipt Customization (Extension + Next.js Modal):**
+  - Default font size **`16px`** (switchable to `20px` or `24px`, persisted per browser in `localStorage` under `ks_driver_print_font_size_v2`).
+  - Bold **Driver Phone + Khmer Wait Location** box placed **at the top directly above the company logo** so drivers can check pickup info immediately.
+  - **Compact top spacing (~80% tighter margin above the logo)** and **QR code eliminated** to save 80mm thermal paper.
+  - Auto-detects Cambodian/embedded phone numbers and strips payment/office noise from Khmer wait locations, with editable/saveable **Quick Wait Location Chips** and a live `302px` receipt preview.
 
 ---
 
@@ -86,23 +97,29 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/lib/input-detector.ts` — Splits & classifies Telegram, Reservation Detail, and 12go/SIMA Ticket blocks
   - `src/lib/parser.ts` — Kimseng Express parser (Telegram + Reservation Detail)
   - `src/lib/bookmebus-parser.ts` — BookMeBus ticket parser & Cambodia/foreign phone classifier
-- **Automation Engines**
+  - `src/lib/driver-print.ts` — Phone/Khmer wait-location extractor, QR code removal, compact top layout, and top-of-logo Driver Box injector
+- **Automation Engines & Session Infrastructure**
   - `src/lib/kimseng-bot.ts` — Kimseng REST API + Playwright automation & occupied-seat booker inspector
   - `src/lib/bookmebus-bot.ts` — BookMeBus REST API + Playwright Hold + foreign-phone Edit automation
+  - `src/lib/device-session.ts` — `HttpOnly` `ks_device_id` cookie manager for per-staff portal sessions
 - **Constants & Types**
   - `src/constants/routes.ts`, `src/types/booking.ts` — Kimseng locations (`from`/`to` IDs) and queue/conflict types
-  - `src/constants/bookmebus.ts`, `src/types/bookmebus.ts` — BookMeBus locations, agency IDs (`SUNWAY` `8134`, `SIMA` `7599`), and queue types
-- **Local Persistence Stores (`data/`)**
+  - `src/constants/bookmebus.ts`, `src/types/bookmebus.ts` — BookMeBus locations, agency IDs (`SUNWAY` `8134`, `SIMA` `7599`, `WEB KS` `8135`), and queue types
+- **Persistence Stores (Neon Postgres / `data/` JSON)**
+  - `src/lib/db.ts` — Neon Postgres schema auto-init (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state`), size stats, and auto-prune
   - `src/lib/store.ts` — Kimseng queue & live transaction clear state
   - `src/lib/bookmebus-store.ts` — BookMeBus queue & live reservation clear state
 - **API Routes**
   - `/api/bookings`, `/api/bookings/[id]`, `/api/bookings/[id]/execute`, `/api/auth/kimseng`, `/api/transactions`
-  - `/api/bookmebus/bookings`, `/api/bookmebus/bookings/[id]`, `/api/bookmebus/bookings/[id]/execute`, `/api/bookmebus/auth`, `/api/bookmebus/transactions`
-- **UI Components**
+  - `/api/bookmebus/bookings`, `/api/bookmebus/bookings/[id]`, `/api/bookmebus/bookings/[id]/execute`, `/api/bookmebus/auth`, `/api/bookmebus/transactions`, `/api/bookmebus/reservations/[id]/print`
+  - `/api/db/maintenance`
+- **UI Components & Chrome Extension**
   - `src/app/page.tsx` & `src/components/portal-shell.tsx` — Entry shell & Suspense data loader
   - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, header auth pills, merged queue, and live tabs
   - `src/components/booking-card.tsx` & `src/components/bookmebus-card.tsx` — Queue item cards, inline editors, and Occupied Seat Info panel
+  - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
   - `src/components/transaction-list.tsx` & `src/components/bookmebus-transaction-list.tsx` — Live portal transaction lists
+  - `chrome-extension/` (`manifest.json` v1.1.2, `driver-print.js`, `styles.css`, `README.md`) — BookMeBus Chrome/Edge extension for 80mm Driver Print
 
 ---
 
@@ -127,11 +144,13 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ---
 
-## Current Session Status (2026-12-06)
+## Current Session Status (2026-12-08)
 
-- **Local Dev Server:** Running on Windows via `npm.cmd run dev` (`Next.js 16.4.6` / Turbopack at `http://localhost:3000`).
+- **Deployment & Persistence:** Deployed on **Vercel (`sin1`)** with **Neon Postgres** (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state` + hourly auto-prune) and per-browser session isolation via `ks_device_id` ([`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)).
+- **80mm Driver Ticket Printing (Implemented):**
+  - Built both the in-app modal (`src/components/driver-print-modal.tsx`, `src/lib/driver-print.ts`) and the standalone Chrome/Edge extension (`chrome-extension/` `v1.1.2`).
+  - Configured **double-click** on BookMeBus's original Print button to open customization (single-click prints unmodified), **`16px` default** font size, **top-of-logo** placement, **~80% tighter top spacing above the logo**, and **QR code removal**.
+  - All 80mm driver print preferences (`ks_driver_print_font_size_v2`, `ks_driver_print_presets_v1`) are stored client-side in browser `localStorage`, so **no Neon Postgres schema or data migration is required** for this update.
 - **BookMeBus Departure List / Seat-Grid Investigation:** Completed (`2026-12-05`) — exact UI path and `/admin/seat_layouts.json?...&trip_check_in=1` API schema verified against live data.
-- **Driver-Friendly Ticket Printing:** Receipt template analyzed (`2026-12-05`); awaiting confirmation of printer/paper size, preferred option (1, 2, or 3), and required big/bold fields before implementation.
 - **Kimseng Live Improvements:** Root-caused (`limit=30` seat-row cap and banner/refresh ordering); ready to implement when requested.
 - **Khmer `SLY` Support ([`TODO.md`](./TODO.md)):** Still deferred pending confirmation of target portal(s), auto-seat selection, and agency/description/note rules.
-- **Codebase Status:** No `src/` code files have changed since `2026-12-03`; all implemented features documented above remain current.
