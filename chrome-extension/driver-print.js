@@ -495,13 +495,32 @@
     }
   }
 
+  function hideElementForDriverPrint(el, className) {
+    if (!el || el.nodeType !== 1) return;
+    el.classList.add(className);
+    if (!el.hasAttribute("data-ks-orig-style")) {
+      el.setAttribute("data-ks-orig-style", el.getAttribute("style") || "");
+    }
+    el.style.setProperty("display", "none", "important");
+  }
+
   function clearRootModifications(root) {
     if (!root) return;
     removeInjectedRows(root);
     root.classList.remove("ks-driver-compact");
     var hiddenEls = root.querySelectorAll(".ks-driver-hidden-qr, .ks-driver-hidden-spacer");
     for (var i = 0; i < hiddenEls.length; i++) {
-      hiddenEls[i].classList.remove("ks-driver-hidden-qr", "ks-driver-hidden-spacer");
+      var el = hiddenEls[i];
+      el.classList.remove("ks-driver-hidden-qr", "ks-driver-hidden-spacer");
+      if (el.hasAttribute("data-ks-orig-style")) {
+        var origStyle = el.getAttribute("data-ks-orig-style");
+        el.removeAttribute("data-ks-orig-style");
+        if (origStyle) {
+          el.setAttribute("style", origStyle);
+        } else {
+          el.removeAttribute("style");
+        }
+      }
     }
   }
 
@@ -539,83 +558,99 @@
   }
 
   function findTopLogoImg(root) {
+    if (!root) return null;
     var imgs = root.querySelectorAll("img");
-    var fallbackImg = null;
     for (var i = 0; i < imgs.length; i++) {
       var img = imgs[i];
+      if (img.closest && img.closest(".ks-driver-box")) continue;
+      var row = img.closest ? img.closest("tr") : null;
+      var rowText = row ? row.textContent || "" : "";
+      if (/Thank\s*you|សូមអរគុណ/i.test(rowText)) continue;
       var src = img.getAttribute("src") || "";
       var alt = img.getAttribute("alt") || "";
       var cls = typeof img.className === "string" ? img.className : "";
-      if (/reservation_qr_codes|qr[_-]?code|\bqr\b/i.test(src + " " + alt + " " + cls)) {
+      if (/reservation_qr_codes|qr[_-]?code/i.test(src + " " + alt + " " + cls)) {
         continue;
       }
-      if (/logo/i.test(cls + " " + src + " " + alt)) {
-        return img;
-      }
-      if (!fallbackImg) {
-        fallbackImg = img;
-      }
+      return img;
     }
-    return fallbackImg;
+    return null;
   }
 
   function hideQrCodeInRoot(root) {
     if (!root) return;
-    var candidates = root.querySelectorAll("img, canvas, svg");
-    for (var i = 0; i < candidates.length; i++) {
-      var el = candidates[i];
-      var src = el.getAttribute("src") || "";
-      var alt = el.getAttribute("alt") || "";
-      var id = el.id || "";
-      var cls = typeof el.className === "string" ? el.className : "";
-      var parent = el.parentElement;
-      var parentMeta = parent
-        ? (parent.id || "") +
-          " " +
-          (typeof parent.className === "string" ? parent.className : "")
-        : "";
+    var topLogoImg = findTopLogoImg(root);
 
-      if (/\blogo\b|logo-gray/i.test(cls + " " + src + " " + alt)) {
-        continue;
-      }
-
-      var meta = src + " " + alt + " " + id + " " + cls + " " + parentMeta;
-      if (!/reservation_qr_codes|qr[_-]?code|\bqr\b/i.test(meta)) {
-        continue;
+    function hideQrNode(el) {
+      if (!el || el === root) return;
+      if (topLogoImg && (el === topLogoImg || (el.contains && el.contains(topLogoImg)))) {
+        return;
       }
 
       var row = typeof el.closest === "function" ? el.closest("tr") : null;
-      if (row) {
+      if (row && (!topLogoImg || !row.contains(topLogoImg))) {
         var rowText = (row.textContent || "").replace(/\s+/g, " ").trim();
-        if (!/Thank\s*you|សូមអរគុណ|Reservation|Seat|Amount/i.test(rowText)) {
-          row.classList.add("ks-driver-hidden-qr");
-          continue;
+        if (
+          !/Thank\s*you|សូមអរគុណ|Reservation|Direction|Departure|Seat|Amount|Note|Kim\s*Seng/i.test(
+            rowText
+          )
+        ) {
+          hideElementForDriverPrint(row, "ks-driver-hidden-qr");
+          return;
         }
       }
 
-      el.classList.add("ks-driver-hidden-qr");
-      if (parent && (parent.tagName === "DIV" || parent.tagName === "P")) {
-        var parentText = (parent.textContent || "").replace(/\s+/g, " ").trim();
-        if (!parentText) {
-          parent.classList.add("ks-driver-hidden-qr");
-        }
+      hideElementForDriverPrint(el, "ks-driver-hidden-qr");
+      var outerHidden = el;
+      var wrapper = el.parentElement;
+      while (
+        wrapper &&
+        wrapper !== root &&
+        (wrapper.tagName === "DIV" ||
+          wrapper.tagName === "P" ||
+          wrapper.tagName === "SPAN" ||
+          wrapper.tagName === "A" ||
+          wrapper.tagName === "CENTER")
+      ) {
+        if (topLogoImg && wrapper.contains(topLogoImg)) break;
+        var wrapperText = (wrapper.textContent || "").replace(/[\s\u00a0]+/g, "");
+        if (wrapperText !== "") break;
+        hideElementForDriverPrint(wrapper, "ks-driver-hidden-qr");
+        outerHidden = wrapper;
+        wrapper = wrapper.parentElement;
       }
-      if (el.previousElementSibling && el.previousElementSibling.tagName === "BR") {
-        el.previousElementSibling.classList.add("ks-driver-hidden-qr");
+
+      var prev = outerHidden.previousElementSibling;
+      while (prev && prev.tagName === "BR") {
+        hideElementForDriverPrint(prev, "ks-driver-hidden-qr");
+        prev = prev.previousElementSibling;
       }
-      if (el.nextElementSibling && el.nextElementSibling.tagName === "BR") {
-        el.nextElementSibling.classList.add("ks-driver-hidden-qr");
+      var next = outerHidden.nextElementSibling;
+      while (next && next.tagName === "BR") {
+        hideElementForDriverPrint(next, "ks-driver-hidden-qr");
+        next = next.nextElementSibling;
       }
     }
 
-    var rows = root.querySelectorAll("tr");
-    for (var r = 0; r < rows.length; r++) {
-      var tr = rows[r];
-      if (tr.classList.contains("ks-driver-hidden-qr")) continue;
-      var trHtml = tr.innerHTML || "";
-      var trText = (tr.textContent || "").replace(/[\s\u00a0]+/g, "");
-      if (/reservation_qr_codes|qr[_-]?code/i.test(trHtml) && !trText) {
-        tr.classList.add("ks-driver-hidden-qr");
+    // Pass 1: Keep only topLogoImg; hide every other <img>, <canvas>, and <svg> in the receipt
+    var graphics = root.querySelectorAll("img, canvas, svg");
+    for (var i = 0; i < graphics.length; i++) {
+      var g = graphics[i];
+      if (g.closest && g.closest(".ks-driver-box")) continue;
+      if (topLogoImg && (g === topLogoImg || topLogoImg.contains(g))) continue;
+      hideQrNode(g);
+    }
+
+    // Pass 2: Hide nested HTML table-based QR codes (e.g. Rails rqrcode <table> grids)
+    var tables = root.querySelectorAll("table");
+    for (var t = 0; t < tables.length; t++) {
+      var tbl = tables[t];
+      if (tbl.querySelector("table")) continue;
+      if (topLogoImg && tbl.contains(topLogoImg)) continue;
+      var tblRowCount = tbl.querySelectorAll("tr").length;
+      var tblText = (tbl.textContent || "").replace(/[\s\u00a0]+/g, "");
+      if (tblRowCount >= 15 && tblText.length === 0) {
+        hideQrNode(tbl);
       }
     }
   }
@@ -634,7 +669,7 @@
         var prevHasImg = Boolean(prev.querySelector("img"));
         var prevText = (prev.textContent || "").replace(/[\s\u00a0]+/g, "");
         if (!prev.classList.contains("ks-driver-print-row") && !prevHasImg && !prevText) {
-          prev.classList.add("ks-driver-hidden-spacer");
+          hideElementForDriverPrint(prev, "ks-driver-hidden-spacer");
         }
         prev = prev.previousElementSibling;
       }
@@ -644,7 +679,7 @@
       var child = logoImg.previousElementSibling;
       while (child) {
         if (child.tagName === "BR") {
-          child.classList.add("ks-driver-hidden-spacer");
+          hideElementForDriverPrint(child, "ks-driver-hidden-spacer");
         } else {
           break;
         }

@@ -83,7 +83,9 @@ const RECEIPT_PRINT_CSS = `
   .logo-gray { filter: grayscale(100%); max-width: 100%; margin-top: 0 !important; margin-bottom: 2px !important; }
   img[src*="qr_code" i],
   img[src*="reservation_qr_codes" i],
-  img[alt*="qr" i] {
+  img[alt*="qr" i],
+  main.content canvas,
+  main.content svg {
     display: none !important;
   }
   .ks-driver-cell { padding: 6px 0 !important; }
@@ -534,7 +536,9 @@ export function DriverPrintModal({
                   .ks-receipt-preview .logo-gray { filter: grayscale(100%); max-width: 100%; margin: 0 auto 2px; }
                   .ks-receipt-preview img[src*="qr_code" i],
                   .ks-receipt-preview img[src*="reservation_qr_codes" i],
-                  .ks-receipt-preview img[alt*="qr" i] { display: none !important; }
+                  .ks-receipt-preview img[alt*="qr" i],
+                  .ks-receipt-preview canvas,
+                  .ks-receipt-preview svg { display: none !important; }
                 `}</style>
               </div>
             </div>

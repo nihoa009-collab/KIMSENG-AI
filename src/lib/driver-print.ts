@@ -313,36 +313,34 @@ export function buildDriverBoxRowHtml({
 }
 
 /**
- * Strips the reservation QR code row/image from BookMeBus receipt HTML to save 80mm thermal paper.
+ * Strips any QR code graphic (every <img> after the first top logo, plus <canvas> and <svg>)
+ * and cleans up empty QR wrapper rows/containers to save 80mm thermal paper.
  */
 export function stripQrCodeFromReceiptHtml(receiptHtml: string): string {
   let html = receiptHtml;
 
-  html = html.replace(
-    /<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?(?:reservation_qr_codes|qr[_-]?code)[\s\S]*?<\/tr>/gi,
-    (rowHtml) => {
-      const textOnly = rowHtml
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/gi, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (/Thank\s*you|សូមអរគុណ|Reservation|Seat|Amount/i.test(textOnly)) {
-        return rowHtml.replace(
-          /(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>(?:\s*<br\s*\/?>)*/gi,
-          ""
-        );
-      }
-      return "";
+  // 1. Keep only the first <img> (the top company logo); strip all subsequent <img> tags
+  let imgCount = 0;
+  html = html.replace(/(?:<br\s*\/?>\s*)*<img\b[^>]*>(?:\s*<br\s*\/?>)*/gi, (match) => {
+    imgCount += 1;
+    if (imgCount === 1) {
+      return match;
     }
-  );
+    return "";
+  });
 
+  // 2. Strip any <canvas> or <svg> elements (used by JS/inline QR generators)
+  html = html.replace(/(?:<br\s*\/?>\s*)*<canvas\b[^>]*>[\s\S]*?<\/canvas>(?:\s*<br\s*\/?>)*/gi, "");
+  html = html.replace(/(?:<br\s*\/?>\s*)*<svg\b[^>]*>[\s\S]*?<\/svg>(?:\s*<br\s*\/?>)*/gi, "");
+
+  // 3. Remove any now-empty wrapper elements (preserving rows with text like "Thank you!")
   html = html.replace(
-    /<(?:p|div)\b[^>]*>\s*(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>\s*(?:<br\s*\/?>\s*)*<\/(?:p|div)>/gi,
+    /<(?:p|div|center|span|a)\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/(?:p|div|center|span|a)>/gi,
     ""
   );
   html = html.replace(
-    /(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>(?:\s*<br\s*\/?>)*/gi,
-    ""
+    /<tr\b[^>]*>(?:\s*<td\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/td>\s*)+<\/tr>/gi,
+    (trHtml) => (/logo|<img\b/i.test(trHtml) ? trHtml : "")
   );
 
   return html;

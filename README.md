@@ -78,7 +78,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - Persistent **Clear History** / **Restore All** backed by **Neon Postgres** when `DATABASE_URL`/`POSTGRES_URL` is configured (with automatic hourly pruning to stay within the 500 MB free tier; see [`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)), or local JSON stores in `data/` when running without Postgres.
 - **Per-Device Session Isolation (`src/lib/device-session.ts`):** Each staff browser gets an `HttpOnly` `ks_device_id` cookie isolating its own Kimseng Express and BookMeBus login sessions in `ks_app_state`.
 
-### 6. 80mm Driver Ticket Print (`src/lib/driver-print.ts`, `src/components/driver-print-modal.tsx`, `chrome-extension/` v1.1.4)
+### 6. 80mm Driver Ticket Print (`src/lib/driver-print.ts`, `src/components/driver-print-modal.tsx`, `chrome-extension/` v1.1.5)
 - **Chrome / Edge Extension (`chrome-extension/`):**
   - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `run_at: document_start`); installable across unlimited staff PCs via **Load unpacked** or private distribution.
   - **Single-click** BookMeBus's original **Print** button → prints the unmodified BookMeBus receipt normally.
@@ -118,7 +118,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/components/booking-card.tsx` & `src/components/bookmebus-card.tsx` — Queue item cards, inline editors, and Occupied Seat Info panel
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
   - `src/components/transaction-list.tsx` & `src/components/bookmebus-transaction-list.tsx` — Live portal transaction lists
-  - `chrome-extension/` (`manifest.json` v1.1.4, `driver-print.js`, `styles.css`, `README.md`) — BookMeBus Chrome/Edge extension for 80mm Driver Print
+  - `chrome-extension/` (`manifest.json` v1.1.5, `driver-print.js`, `styles.css`, `README.md`) — BookMeBus Chrome/Edge extension for 80mm Driver Print
 
 ---
 
@@ -147,7 +147,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 - **Deployment & Persistence:** Deployed on **Vercel (`sin1`)** with **Neon Postgres** (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state` + hourly auto-prune) and per-browser session isolation via `ks_device_id` ([`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)).
 - **80mm Driver Ticket Printing (Implemented):**
-  - Built both the in-app modal (`src/components/driver-print-modal.tsx`, `src/lib/driver-print.ts`) and the standalone Chrome/Edge extension (`chrome-extension/` `v1.1.4`).
+  - Built both the in-app modal (`src/components/driver-print-modal.tsx`, `src/lib/driver-print.ts`) and the standalone Chrome/Edge extension (`chrome-extension/` `v1.1.5`).
   - Configured **double-click** on BookMeBus's original Print button to open customization (single-click prints unmodified), **`16px` default** font size, bold Driver Phone + Khmer Wait Location placement **directly above `Thank you!`**, **zero top margin above the logo**, and **QR code removal** to save 80mm thermal paper.
   - All 80mm driver print preferences (`ks_driver_print_font_size_v2`, `ks_driver_print_presets_v1`) are stored client-side in browser `localStorage`, so **no Neon Postgres schema or data migration is required** for this update.
 - **BookMeBus Departure List / Seat-Grid Investigation:** Completed (`2026-12-05`) — exact UI path and `/admin/seat_layouts.json?...&trip_check_in=1` API schema verified against live data.
