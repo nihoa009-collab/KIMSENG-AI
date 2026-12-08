@@ -151,7 +151,8 @@ export function TransactionList({
                 buildKimsengTicketUrl(
                   tx.departureDate,
                   resolveLocationId(tx.fromLocation),
-                  resolveLocationId(tx.toLocation)
+                  resolveLocationId(tx.toLocation),
+                  tx.departureTime
                 );
 
               return (

@@ -107,7 +107,7 @@ function normalizeStoredItem(raw: Record<string, unknown>): BookingQueueItem {
           )
           .filter((entry) => entry.seat.length > 0 && entry.label.length > 0)
       : undefined,
-    targetUrl: buildKimsengTicketUrl(kimsengDate, fromId, toId),
+    targetUrl: buildKimsengTicketUrl(kimsengDate, fromId, toId, departureTime),
   };
 }
 
@@ -209,7 +209,12 @@ export async function addBookings(parsedList: ParsedTelegramBooking[]): Promise<
     status: "queued",
     createdAt: now,
     updatedAt: now,
-    targetUrl: buildKimsengTicketUrl(parsed.kimsengDate, parsed.fromId, parsed.toId),
+    targetUrl: buildKimsengTicketUrl(
+      parsed.kimsengDate,
+      parsed.fromId,
+      parsed.toId,
+      parsed.departureTime
+    ),
   }));
 
   if (isDatabaseConfigured()) {
@@ -279,7 +284,7 @@ function applyBookingPatch(current: BookingQueueItem, patch: BookingPatch): Book
     kimsengDate,
     departureTime,
     seats,
-    targetUrl: buildKimsengTicketUrl(kimsengDate, fromId, toId),
+    targetUrl: buildKimsengTicketUrl(kimsengDate, fromId, toId, departureTime),
     warnings: hasFieldEdit
       ? buildWarningsForItem({
           fromId,

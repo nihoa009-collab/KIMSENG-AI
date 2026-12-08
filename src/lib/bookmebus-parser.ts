@@ -111,10 +111,14 @@ export function classifyPhone(rawPhone: string): ClassifiedPhone {
 export function buildBookMeBusSellTicketsUrl(
   bookmebusDate: string,
   fromId: number | null,
-  toId: number | null
+  toId: number | null,
+  departureTime?: string
 ): string {
+  const hashSuffix = departureTime?.trim()
+    ? `#ks_time=${encodeURIComponent(departureTime.trim())}`
+    : "";
   if (!bookmebusDate || fromId === null || toId === null) {
-    return `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?cur_code=usd`;
+    return `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?cur_code=usd${hashSuffix}`;
   }
   const params = new URLSearchParams({
     origin: String(fromId),
@@ -122,7 +126,7 @@ export function buildBookMeBusSellTicketsUrl(
     on_date: bookmebusDate,
     round_trip: "false",
   });
-  return `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?${params.toString()}`;
+  return `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?${params.toString()}${hashSuffix}`;
 }
 
 const SHORT_MONTH_MAP: Record<string, string> = {
@@ -185,7 +189,9 @@ export function buildBookMeBusSellTicketsUrlFromLiveRow(trip: string, depart: st
   const fromId = parts.length >= 2 ? resolveBookMeBusLocationId(parts[0]) : null;
   const toId = parts.length >= 2 ? resolveBookMeBusLocationId(parts[1]) : null;
   const bookmebusDate = extractBookMeBusDateFromLiveDepart(depart);
-  return buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId);
+  const timeMatch = depart.match(/\b(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?)\b/i);
+  const departureTime = timeMatch?.[1]?.trim() || "";
+  return buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId, departureTime);
 }
 
 function parseBookMeBusDate(rawDate: string): {

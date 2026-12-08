@@ -1915,19 +1915,20 @@ export async function fetchLiveTransactions(
       const toId =
         readLocId(b?.toLocation) ?? readLocId(row.toStop) ?? resolveLocationId(toLocation);
 
+      const departureTime = row.departureAt || b?.departureAt || "";
       grouped.set(groupKey, {
         bookingId: groupKey,
         bookingNo: b?.bookingNo || `#${groupKey}`,
         fromLocation,
         toLocation,
         departureDate,
-        departureTime: row.departureAt || b?.departureAt || "",
+        departureTime,
         seats: seatNum ? [seatNum] : [],
         totalAmount: amount,
         status: typeof b?.status === "number" ? b.status : (row.status ?? 0),
         paymentStatus: typeof b?.paymentStatus === "number" ? b.paymentStatus : 0,
         createdAt: typeof b?.createdAt === "number" ? b.createdAt : (row.createdAt ?? 0),
-        targetUrl: buildKimsengTicketUrl(departureDate, fromId, toId),
+        targetUrl: buildKimsengTicketUrl(departureDate, fromId, toId, departureTime),
       });
     }
 

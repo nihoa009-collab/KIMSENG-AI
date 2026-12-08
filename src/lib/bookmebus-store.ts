@@ -142,7 +142,8 @@ export async function addBookMeBusBookings(
     targetUrl: buildBookMeBusSellTicketsUrl(
       parsed.bookmebusDate,
       parsed.fromId,
-      parsed.toId
+      parsed.toId,
+      parsed.departureTime
     ),
   }));
 
@@ -239,7 +240,7 @@ function applyBookMeBusPatch(
     phoneRaw,
     normalizedPhone: phoneInfo.originalFormatted,
     isForeignPhone: phoneRaw ? phoneInfo.isForeign : false,
-    targetUrl: buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId),
+    targetUrl: buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId, departureTime),
     warnings: hasFieldEdit
       ? buildBookMeBusWarnings({
           fromId,
