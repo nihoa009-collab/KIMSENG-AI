@@ -80,7 +80,8 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ### 6. 80mm Driver Ticket Print (`src/lib/driver-print.ts`, `src/components/driver-print-modal.tsx`, `chrome-extension/` v1.1.5)
 - **Chrome / Edge Extension (`chrome-extension/`):**
-  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `run_at: document_start`); installable across unlimited staff PCs via **Load unpacked** or private distribution.
+  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `run_at: document_start`).
+  - **Self-Serve Team Installer on Vercel (`Print Extension` header button → `/api/extension/download`):** Teammates can click **Save Extension Folder (No Unzip)** (uses Chrome/Edge's File System Access API to write the `KS-Driver-Print-Extension` folder directly with zero extraction) or **Download ZIP**, then **Load unpacked** in `chrome://extensions`.
   - **Single-click** BookMeBus's original **Print** button → prints the unmodified BookMeBus receipt normally.
   - **Double-click** BookMeBus's original **Print** button → opens the **80mm Driver Print** customization modal before Chrome's native print dialog.
 - **Shared 80mm Receipt Customization (Extension + Next.js Modal):**
@@ -111,12 +112,13 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - **API Routes**
   - `/api/bookings`, `/api/bookings/[id]`, `/api/bookings/[id]/execute`, `/api/auth/kimseng`, `/api/transactions`
   - `/api/bookmebus/bookings`, `/api/bookmebus/bookings/[id]`, `/api/bookmebus/bookings/[id]/execute`, `/api/bookmebus/auth`, `/api/bookmebus/transactions`, `/api/bookmebus/reservations/[id]/print`
-  - `/api/db/maintenance`
+  - `/api/extension/download` (`?format=json` for direct folder save, default `?format=zip` archive), `/api/db/maintenance`
 - **UI Components & Chrome Extension**
   - `src/app/page.tsx` & `src/components/portal-shell.tsx` — Entry shell & Suspense data loader
   - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, header auth pills, merged queue, and live tabs
   - `src/components/booking-card.tsx` & `src/components/bookmebus-card.tsx` — Queue item cards, inline editors, and Occupied Seat Info panel
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
+  - `src/components/extension-download-modal.tsx` — Team installer modal (`Save Extension Folder` via `showDirectoryPicker` + ZIP fallback)
   - `src/components/transaction-list.tsx` & `src/components/bookmebus-transaction-list.tsx` — Live portal transaction lists
   - `chrome-extension/` (`manifest.json` v1.1.5, `driver-print.js`, `styles.css`, `README.md`) — BookMeBus Chrome/Edge extension for 80mm Driver Print
 

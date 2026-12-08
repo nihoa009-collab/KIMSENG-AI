@@ -5,6 +5,7 @@ import { BookingCard } from "@/components/booking-card";
 import { BookMeBusCard } from "@/components/bookmebus-card";
 import { BookMeBusTransactionList } from "@/components/bookmebus-transaction-list";
 import { DriverPrintModal } from "@/components/driver-print-modal";
+import { ExtensionDownloadModal } from "@/components/extension-download-modal";
 import { TransactionList } from "@/components/transaction-list";
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
 import { BOOKMEBUS_BASE_URL } from "@/constants/bookmebus";
@@ -92,6 +93,7 @@ export function UnifiedDashboard({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
   const [printTarget, setPrintTarget] = useState<{ id: string; label?: string } | null>(null);
+  const [showExtensionModal, setShowExtensionModal] = useState(false);
   const [quickPrintNo, setQuickPrintNo] = useState("");
   const [dbStats, setDbStats] = useState<DatabaseStorageStats | undefined>(initialDbStats);
   const [isPruningDb, setIsPruningDb] = useState(false);
@@ -1103,6 +1105,16 @@ export function UnifiedDashboard({
               </button>
             </div>
 
+            {/* Print Extension Installer Button */}
+            <button
+              type="button"
+              onClick={() => setShowExtensionModal(true)}
+              title="Save unpacked 80mm Driver Print Chrome/Edge extension folder or ZIP"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
+            >
+              Print Extension
+            </button>
+
             {/* Neon DB Storage Meter + Manual Prune */}
             {dbStats?.configured && (
               <div
@@ -1821,6 +1833,11 @@ export function UnifiedDashboard({
         targetId={printTarget?.id ?? null}
         reservationLabel={printTarget?.label}
         onClose={() => setPrintTarget(null)}
+      />
+
+      <ExtensionDownloadModal
+        open={showExtensionModal}
+        onClose={() => setShowExtensionModal(false)}
       />
     </div>
   );
