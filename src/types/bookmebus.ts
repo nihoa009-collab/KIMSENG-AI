@@ -47,6 +47,7 @@ export interface LiveBookMeBusTransaction {
   status: string;
   issuedAt: string;
   detailUrl: string;
+  sellTicketsUrl?: string;
 }
 
 export interface BookMeBusAuthStatus {

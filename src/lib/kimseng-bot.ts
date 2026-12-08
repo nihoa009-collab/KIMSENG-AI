@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { BrowserContext, Locator, Page } from "playwright";
-import { KIMSENG_BASE_URL, getLocationName } from "@/constants/routes";
+import { KIMSENG_BASE_URL, getLocationName, resolveLocationId } from "@/constants/routes";
 import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
 import { isValidDeviceId } from "@/lib/device-session";
 import { normalizeDepartureTime } from "@/lib/parser";
@@ -1825,15 +1825,15 @@ interface RawKimsengBookingItem {
   status?: number;
   createdAt?: number;
   seat?: { seatNumber?: string | null } | null;
-  fromStop?: { name?: string } | string | null;
-  toStop?: { name?: string } | string | null;
+  fromStop?: { id?: number | string; name?: string } | string | null;
+  toStop?: { id?: number | string; name?: string } | string | null;
   booking?: {
     id?: string | number;
     bookingNo?: string;
     date?: string;
     departureAt?: string;
-    fromLocation?: { name?: string } | string | null;
-    toLocation?: { name?: string } | string | null;
+    fromLocation?: { id?: number | string; name?: string } | string | null;
+    toLocation?: { id?: number | string; name?: string } | string | null;
     status?: number;
     paymentStatus?: number;
     createdAt?: number;
@@ -1844,6 +1844,12 @@ function readLocName(val: { name?: string } | string | null | undefined): string
   if (!val) return "";
   if (typeof val === "string") return val;
   return val.name ?? "";
+}
+
+function readLocId(val: { id?: number | string } | string | null | undefined): number | null {
+  if (!val || typeof val === "string") return null;
+  const parsed = Number(val.id);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 function formatApiBookingDate(rawDate: string | undefined): string {
@@ -1901,18 +1907,27 @@ export async function fetchLiveTransactions(
         continue;
       }
 
+      const fromLocation = readLocName(b?.fromLocation) || readLocName(row.fromStop);
+      const toLocation = readLocName(b?.toLocation) || readLocName(row.toStop);
+      const departureDate = formatApiBookingDate(b?.date);
+      const fromId =
+        readLocId(b?.fromLocation) ?? readLocId(row.fromStop) ?? resolveLocationId(fromLocation);
+      const toId =
+        readLocId(b?.toLocation) ?? readLocId(row.toStop) ?? resolveLocationId(toLocation);
+
       grouped.set(groupKey, {
         bookingId: groupKey,
         bookingNo: b?.bookingNo || `#${groupKey}`,
-        fromLocation: readLocName(b?.fromLocation) || readLocName(row.fromStop),
-        toLocation: readLocName(b?.toLocation) || readLocName(row.toStop),
-        departureDate: formatApiBookingDate(b?.date),
+        fromLocation,
+        toLocation,
+        departureDate,
         departureTime: row.departureAt || b?.departureAt || "",
         seats: seatNum ? [seatNum] : [],
         totalAmount: amount,
         status: typeof b?.status === "number" ? b.status : (row.status ?? 0),
         paymentStatus: typeof b?.paymentStatus === "number" ? b.paymentStatus : 0,
         createdAt: typeof b?.createdAt === "number" ? b.createdAt : (row.createdAt ?? 0),
+        targetUrl: buildKimsengTicketUrl(departureDate, fromId, toId),
       });
     }
 

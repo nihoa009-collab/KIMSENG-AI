@@ -164,14 +164,26 @@ export function BookMeBusCard({
           )}
         </div>
 
-        <a
-          href={booking.reservationUrl || booking.targetUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-        >
-          {booking.reservationUrl ? "Open Reservation ↗" : "Open BookMeBus ↗"}
-        </a>
+        <div className="flex flex-wrap items-center gap-3">
+          {booking.reservationUrl && (
+            <a
+              href={booking.reservationUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400"
+            >
+              Open Reservation ↗
+            </a>
+          )}
+          <a
+            href={booking.targetUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Open on BookMeBus ↗
+          </a>
+        </div>
       </div>
 
       {/* Primary booking fields */}
@@ -197,7 +209,19 @@ export function BookMeBusCard({
             Time
           </div>
           <div className="mt-0.5 font-mono text-sm font-semibold text-blue-700 dark:text-blue-400">
-            {booking.departureTime || "Missing"}
+            {booking.departureTime ? (
+              <a
+                href={booking.targetUrl}
+                target="_blank"
+                rel="noreferrer"
+                title="Open this departure date & route on BookMeBus to view seats"
+                className="hover:underline"
+              >
+                {booking.departureTime} ↗
+              </a>
+            ) : (
+              "Missing"
+            )}
           </div>
         </div>
         <div>

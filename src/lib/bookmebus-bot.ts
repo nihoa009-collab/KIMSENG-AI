@@ -8,7 +8,11 @@ import {
   BOOKMEBUS_FALLBACK_CAMBODIA_PHONE,
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
-import { buildBookMeBusSellTicketsUrl, classifyPhone } from "@/lib/bookmebus-parser";
+import {
+  buildBookMeBusSellTicketsUrl,
+  buildBookMeBusSellTicketsUrlFromLiveRow,
+  classifyPhone,
+} from "@/lib/bookmebus-parser";
 import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
 import { isValidDeviceId } from "@/lib/device-session";
 import { extractDriverPrintInfo, type BookMeBusPrintData } from "@/lib/driver-print";
@@ -658,12 +662,15 @@ function parseReservationsHtml(html: string): LiveBookMeBusTransaction[] {
     const reservationNo = stripHtml(firstCell);
     if (!reservationNo) continue;
 
+    const trip = stripHtml(cells[2] ?? "");
+    const depart = stripHtml(cells[3] ?? "");
+
     results.push({
       obfuscatedId,
       reservationNo: reservationNo.startsWith("R-") ? reservationNo : `R-${reservationNo}`,
       amount: stripHtml(cells[1] ?? ""),
-      trip: stripHtml(cells[2] ?? ""),
-      depart: stripHtml(cells[3] ?? ""),
+      trip,
+      depart,
       seats: stripHtml(cells[4] ?? ""),
       contact: stripHtml(cells[6] ?? ""),
       ticketType: stripHtml(cells[7] ?? ""),
@@ -671,6 +678,7 @@ function parseReservationsHtml(html: string): LiveBookMeBusTransaction[] {
       status: stripHtml(cells[10] ?? ""),
       issuedAt: stripHtml(cells[11] ?? ""),
       detailUrl,
+      sellTicketsUrl: buildBookMeBusSellTicketsUrlFromLiveRow(trip, depart),
     });
   }
 

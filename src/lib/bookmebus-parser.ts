@@ -125,6 +125,69 @@ export function buildBookMeBusSellTicketsUrl(
   return `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?${params.toString()}`;
 }
 
+const SHORT_MONTH_MAP: Record<string, string> = {
+  jan: "01",
+  feb: "02",
+  mar: "03",
+  apr: "04",
+  may: "05",
+  jun: "06",
+  jul: "07",
+  aug: "08",
+  sep: "09",
+  oct: "10",
+  nov: "11",
+  dec: "12",
+};
+
+function extractBookMeBusDateFromLiveDepart(rawDepart: string): string {
+  const trimmed = rawDepart.trim();
+  if (!trimmed) return "";
+
+  const dmy = trimmed.match(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4})\b/);
+  if (dmy) {
+    return `${dmy[1].padStart(2, "0")}/${dmy[2].padStart(2, "0")}/${dmy[3]}`;
+  }
+
+  const ymd = trimmed.match(/\b(\d{4})[/-](\d{1,2})[/-](\d{1,2})\b/);
+  if (ymd) {
+    return `${ymd[3].padStart(2, "0")}/${ymd[2].padStart(2, "0")}/${ymd[1]}`;
+  }
+
+  const monthDayYear = trimmed.match(
+    /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i
+  );
+  if (monthDayYear) {
+    const m = SHORT_MONTH_MAP[monthDayYear[1].toLowerCase()];
+    if (m) return `${monthDayYear[2].padStart(2, "0")}/${m}/${monthDayYear[3]}`;
+  }
+
+  const dayMonthYear = trimmed.match(
+    /\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*,?\s+(\d{4})\b/i
+  );
+  if (dayMonthYear) {
+    const m = SHORT_MONTH_MAP[dayMonthYear[2].toLowerCase()];
+    if (m) return `${dayMonthYear[1].padStart(2, "0")}/${m}/${dayMonthYear[3]}`;
+  }
+
+  return "";
+}
+
+/**
+ * Builds the BookMeBus Sell Tickets URL (showing all seats for that route & departure date)
+ * from the live reservations table's Trip and Depart strings.
+ */
+export function buildBookMeBusSellTicketsUrlFromLiveRow(trip: string, depart: string): string {
+  const parts = trip
+    .split(/\s*(?:→|->|—|–|-|\bto\b)\s*/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const fromId = parts.length >= 2 ? resolveBookMeBusLocationId(parts[0]) : null;
+  const toId = parts.length >= 2 ? resolveBookMeBusLocationId(parts[1]) : null;
+  const bookmebusDate = extractBookMeBusDateFromLiveDepart(depart);
+  return buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId);
+}
+
 function parseBookMeBusDate(rawDate: string): {
   bookmebusDate: string;
   isoDate: string;

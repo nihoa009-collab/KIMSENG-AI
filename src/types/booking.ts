@@ -56,4 +56,5 @@ export interface LiveKimsengTransaction {
   status: number;
   paymentStatus: number;
   createdAt: number;
+  targetUrl?: string;
 }

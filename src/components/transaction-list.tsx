@@ -1,6 +1,7 @@
 "use client";
 
-import { cn } from "@/lib/utils";
+import { resolveLocationId } from "@/constants/routes";
+import { buildKimsengTicketUrl, cn } from "@/lib/utils";
 import type { LiveKimsengTransaction } from "@/types/booking";
 
 interface TransactionListProps {
@@ -145,6 +146,13 @@ export function TransactionList({
                   "border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300",
               };
               const isHighlighted = highlightNewest && idx === 0;
+              const openUrl =
+                tx.targetUrl ||
+                buildKimsengTicketUrl(
+                  tx.departureDate,
+                  resolveLocationId(tx.fromLocation),
+                  resolveLocationId(tx.toLocation)
+                );
 
               return (
                 <tr
@@ -183,8 +191,20 @@ export function TransactionList({
                     <div className="font-mono font-medium text-slate-800 dark:text-slate-200">
                       {tx.departureDate || "—"}
                     </div>
-                    <div className="mt-0.5 font-mono font-semibold text-blue-600 dark:text-blue-400">
-                      {tx.departureTime || "—"}
+                    <div className="mt-0.5 font-mono font-semibold">
+                      {tx.departureTime ? (
+                        <a
+                          href={openUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open this departure date & route on Kimseng to view seats"
+                          className="text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          {tx.departureTime} ↗
+                        </a>
+                      ) : (
+                        <span className="text-blue-600 dark:text-blue-400">—</span>
+                      )}
                     </div>
                   </td>
 
@@ -206,7 +226,15 @@ export function TransactionList({
                   </td>
 
                   <td className="px-3 py-2.5 text-right align-top font-mono font-semibold text-slate-900 dark:text-slate-100">
-                    ${tx.totalAmount.toFixed(2)}
+                    <div>${tx.totalAmount.toFixed(2)}</div>
+                    <a
+                      href={openUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-block font-sans text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Open on Kimseng ↗
+                    </a>
                   </td>
                 </tr>
               );

@@ -1,5 +1,6 @@
 "use client";
 
+import { buildBookMeBusSellTicketsUrlFromLiveRow } from "@/lib/bookmebus-parser";
 import { cn } from "@/lib/utils";
 import type { LiveBookMeBusTransaction } from "@/types/bookmebus";
 
@@ -98,6 +99,8 @@ export function BookMeBusTransactionList({
               const isHighlighted = highlightNewest && idx === 0;
               const isHold = /hold/i.test(tx.status);
               const isPaid = /paid/i.test(tx.status);
+              const openSeatsUrl =
+                tx.sellTicketsUrl || buildBookMeBusSellTicketsUrlFromLiveRow(tx.trip, tx.depart);
 
               return (
                 <tr
@@ -131,8 +134,20 @@ export function BookMeBusTransactionList({
                     <div className="font-semibold text-slate-900 dark:text-slate-100">
                       {tx.trip}
                     </div>
-                    <div className="mt-0.5 font-mono text-[11px] text-blue-600 dark:text-blue-400">
-                      {tx.depart}
+                    <div className="mt-0.5 font-mono text-[11px]">
+                      {tx.depart ? (
+                        <a
+                          href={openSeatsUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open this departure date & route on BookMeBus to view seats"
+                          className="text-blue-600 hover:underline dark:text-blue-400"
+                        >
+                          {tx.depart} ↗
+                        </a>
+                      ) : (
+                        <span className="text-blue-600 dark:text-blue-400">—</span>
+                      )}
                     </div>
                   </td>
 
@@ -166,6 +181,14 @@ export function BookMeBusTransactionList({
 
                   <td className="px-3 py-2.5 text-right align-top font-mono font-semibold text-slate-900 dark:text-slate-100">
                     <div>{tx.amount}</div>
+                    <a
+                      href={openSeatsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-block font-sans text-[11px] font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                      Open on BookMeBus ↗
+                    </a>
                   </td>
                 </tr>
               );

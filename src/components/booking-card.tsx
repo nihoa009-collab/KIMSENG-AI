@@ -181,7 +181,19 @@ export function BookingCard({
             Time
           </div>
           <div className="mt-0.5 font-mono text-sm font-semibold text-blue-700 dark:text-blue-400">
-            {booking.departureTime || "Missing"}
+            {booking.departureTime ? (
+              <a
+                href={booking.targetUrl}
+                target="_blank"
+                rel="noreferrer"
+                title="Open this departure date & route on Kimseng to view seats"
+                className="hover:underline"
+              >
+                {booking.departureTime} ↗
+              </a>
+            ) : (
+              "Missing"
+            )}
           </div>
         </div>
         <div>
