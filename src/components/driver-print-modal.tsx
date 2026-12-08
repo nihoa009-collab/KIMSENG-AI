@@ -51,7 +51,7 @@ function readStoredFontSize(): 16 | 20 | 24 {
 }
 
 const RECEIPT_PRINT_CSS = `
-  @page { size: 80mm auto; margin: 0mm 1.5mm 2mm 1.5mm; }
+  @page { size: 80mm auto; margin: 2mm; }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -65,12 +65,9 @@ const RECEIPT_PRINT_CSS = `
   body {
     width: 76mm;
     margin: 0 auto;
-    padding: 0 1mm 2mm;
+    padding: 2mm 1mm;
   }
-  main.content { width: 100% !important; position: relative; margin-top: 0 !important; padding-top: 0 !important; }
-  main.content > table { margin-top: 0 !important; padding-top: 0 !important; }
-  main.content > table > tbody > tr:first-child > td,
-  main.content > table > tr:first-child > td { padding-top: 0 !important; margin-top: 0 !important; }
+  main.content { width: 100% !important; position: relative; }
   table { width: 100%; border-collapse: collapse; }
   td, th { vertical-align: top; color: #000; }
   h4 { margin: 4px 0; }
@@ -80,19 +77,12 @@ const RECEIPT_PRINT_CSS = `
   .receipt-label-lg-en { font-size: 13px; }
   .receipt-label-md-en { font-size: 11px; }
   .receipt-label-sm-en { font-size: 10px; }
-  .logo-gray { filter: grayscale(100%); max-width: 100%; margin-top: 0 !important; margin-bottom: 2px !important; }
-  img[src*="qr_code" i],
-  img[src*="reservation_qr_codes" i],
-  img[alt*="qr" i] {
-    display: none !important;
-  }
-  .ks-driver-print-top { padding: 0 0 3px 0 !important; margin: 0 !important; }
-  .ks-driver-cell { padding: 0 0 3px 0 !important; }
+  .logo-gray { filter: grayscale(100%); max-width: 100%; }
+  .ks-driver-cell { padding: 6px 0 !important; }
   .ks-driver-box {
     border: 2px solid #000 !important;
     border-radius: 4px;
-    padding: 4px 5px !important;
-    margin: 0 !important;
+    padding: 7px 6px !important;
     text-align: center;
     background: #fff !important;
   }
@@ -382,7 +372,7 @@ export function DriverPrintModal({
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Khmer Wait Location / Driver Note (Top of Logo)
+                      Khmer Wait Location / Driver Note (Above &ldquo;Thank you!&rdquo;)
                     </label>
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">Size:</span>
@@ -521,22 +511,16 @@ export function DriverPrintModal({
                   Live 80mm Receipt Preview
                 </div>
                 <div
-                  className="ks-receipt-preview w-[302px] rounded border border-slate-300 bg-white px-3 pt-1 pb-3 text-black shadow-md"
+                  className="ks-receipt-preview w-[302px] rounded border border-slate-300 bg-white p-3 text-black shadow-md"
                   dangerouslySetInnerHTML={{ __html: previewMainHtml }}
                 />
                 <style>{`
-                  .ks-receipt-preview main.content { margin-top: 0 !important; padding-top: 0 !important; }
-                  .ks-receipt-preview table { width: 100%; border-collapse: collapse; margin-top: 0 !important; }
-                  .ks-receipt-preview table:first-of-type > tbody > tr:first-child > td,
-                  .ks-receipt-preview table:first-of-type > tr:first-child > td { padding-top: 0 !important; margin-top: 0 !important; }
+                  .ks-receipt-preview table { width: 100%; border-collapse: collapse; }
                   .ks-receipt-preview h4 { margin: 4px 0; }
                   .ks-receipt-preview .receipt-label-lg-en { font-size: 13px; }
                   .ks-receipt-preview .receipt-label-md-en { font-size: 11px; }
                   .ks-receipt-preview .receipt-label-sm-en { font-size: 10px; }
-                  .ks-receipt-preview .logo-gray { filter: grayscale(100%); max-width: 100%; margin: 0 auto 2px; }
-                  .ks-receipt-preview img[src*="qr_code" i],
-                  .ks-receipt-preview img[src*="reservation_qr_codes" i],
-                  .ks-receipt-preview img[alt*="qr" i] { display: none !important; }
+                  .ks-receipt-preview .logo-gray { filter: grayscale(100%); max-width: 100%; margin: 0 auto; }
                 `}</style>
               </div>
             </div>

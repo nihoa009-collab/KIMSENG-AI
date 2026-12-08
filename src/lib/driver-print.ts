@@ -281,14 +281,12 @@ export interface DriverBoxRenderOptions {
   phoneText: string;
   locationText: string;
   fontSizePx?: number;
-  hideQrCode?: boolean;
-  compactTop?: boolean;
 }
 
 /**
- * Builds the inner bold bordered Driver Box HTML (phone + Khmer wait location).
+ * Builds the bold bordered table row inserted directly above "Thank you!" on the 80mm receipt.
  */
-function buildDriverBoxInnerHtml({
+export function buildDriverBoxRowHtml({
   phoneText,
   locationText,
   fontSizePx = 16,
@@ -309,129 +307,35 @@ function buildDriverBoxInnerHtml({
       }">${escapeHtml(cleanLocation)}</div>`
     : "";
 
-  return `<div class="ks-driver-box" style="border:2px solid #000;border-radius:4px;padding:4px 5px;margin:0;text-align:center;background:#fff;">${phoneHtml}${locationHtml}</div>`;
+  return `<tr class="ks-driver-print-row"><td colspan="5" class="ks-driver-cell" style="padding:6px 0 !important;"><div class="ks-driver-box" style="border:2px solid #000;border-radius:4px;padding:7px 6px;text-align:center;background:#fff;">${phoneHtml}${locationHtml}</div></td></tr>`;
 }
 
 /**
- * Builds the bold bordered table row inserted at the top of the 80mm receipt above the logo.
- */
-export function buildDriverBoxRowHtml(options: DriverBoxRenderOptions): string {
-  const boxHtml = buildDriverBoxInnerHtml(options);
-  if (!boxHtml) return "";
-  return `<tr class="ks-driver-print-row"><td colspan="5" class="ks-driver-cell" style="padding:0 0 3px 0 !important;">${boxHtml}</td></tr>`;
-}
-
-/**
- * Builds a block wrapper for the Driver Box when the receipt logo sits outside a table row.
- */
-export function buildDriverBoxTopBlockHtml(options: DriverBoxRenderOptions): string {
-  const boxHtml = buildDriverBoxInnerHtml(options);
-  if (!boxHtml) return "";
-  return `<div class="ks-driver-print-top" style="padding:0 0 3px 0 !important;margin:0;">${boxHtml}</div>`;
-}
-
-/**
- * Strips the reservation QR code row/image from BookMeBus receipt HTML to save 80mm thermal paper.
- */
-export function stripQrCodeFromReceiptHtml(receiptHtml: string): string {
-  let html = receiptHtml;
-
-  // Remove standalone <tr> rows that only wrap the QR code
-  html = html.replace(
-    /<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?(?:reservation_qr_codes|qr[_-]?code)[\s\S]*?<\/tr>/gi,
-    (rowHtml) => {
-      const textOnly = rowHtml
-        .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/gi, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-      if (/Thank\s*you|សូមអរគុណ|Reservation|Seat|Amount/i.test(textOnly)) {
-        return rowHtml.replace(
-          /(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>(?:\s*<br\s*\/?>)*/gi,
-          ""
-        );
-      }
-      return "";
-    }
-  );
-
-  // Remove any remaining QR <img> or empty wrapper around it
-  html = html.replace(
-    /<(?:p|div)\b[^>]*>\s*(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>\s*(?:<br\s*\/?>\s*)*<\/(?:p|div)>/gi,
-    ""
-  );
-  html = html.replace(
-    /(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>(?:\s*<br\s*\/?>)*/gi,
-    ""
-  );
-
-  return html;
-}
-
-/**
- * Removes empty leading spacer rows and <br> tags before the receipt logo to compact top whitespace.
- */
-export function compactTopReceiptHtml(receiptHtml: string): string {
-  let html = receiptHtml;
-
-  // Strip empty leading spacer <tr> rows right after <table> or <tbody>
-  html = html.replace(
-    /(<(?:table|tbody)\b[^>]*>\s*)(?:<tr\b[^>]*>(?:\s*<td\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/td>\s*)+<\/tr>\s*)+/gi,
-    "$1"
-  );
-
-  // Strip leading <br> tags directly before the top logo image
-  html = html.replace(
-    /(?:<br\s*\/?>\s*)+(?=<img\b(?![^>]*(?:reservation_qr_codes|qr[_-]?code))[^>]*>)/gi,
-    ""
-  );
-
-  return html;
-}
-
-/**
- * Injects the Driver Box into the BookMeBus receipt HTML at the top, directly above the logo.
+ * Injects the Driver Box row into the BookMeBus receipt HTML immediately before the "Thank you!" row.
  */
 export function injectDriverBoxIntoReceiptHtml(
   receiptHtml: string,
   options: DriverBoxRenderOptions
 ): string {
-  let html = receiptHtml;
-  if (options.hideQrCode !== false) {
-    html = stripQrCodeFromReceiptHtml(html);
-  }
-  if (options.compactTop !== false) {
-    html = compactTopReceiptHtml(html);
-  }
-
   const rowHtml = buildDriverBoxRowHtml(options);
-  const blockHtml = buildDriverBoxTopBlockHtml(options);
-  if (!rowHtml || !blockHtml) return html;
+  if (!rowHtml) return receiptHtml;
 
-  // 1. Prefer inserting a table row directly above the <tr> containing the company logo (excluding QR codes)
-  const logoTrRegex =
-    /<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?(?:logo-gray|<img\b(?![^>]*(?:reservation_qr_codes|qr_code))[^>]*>)[\s\S]*?<\/tr>/i;
-  if (logoTrRegex.test(html)) {
-    return html.replace(logoTrRegex, (match) => `${rowHtml}\n${match}`);
+  // Match the <tr> containing "Thank you", Khmer "សូមអរគុណ", or QR code image
+  const thankYouTrRegex =
+    /<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?(?:Thank\s*you|សូមអរគុណ|reservation_qr_codes|qr_code)[\s\S]*?<\/tr>/i;
+  if (thankYouTrRegex.test(receiptHtml)) {
+    return receiptHtml.replace(thankYouTrRegex, (match) => `${rowHtml}\n${match}`);
   }
 
-  // 2. If the logo <img> is outside a <tr>, place the top block immediately before it
-  const logoImgRegex = /<img\b(?![^>]*(?:reservation_qr_codes|qr_code))[^>]*>/i;
-  if (logoImgRegex.test(html)) {
-    return html.replace(logoImgRegex, (match) => `${blockHtml}\n${match}`);
+  const lastTableClose = receiptHtml.lastIndexOf("</table>");
+  if (lastTableClose !== -1) {
+    return (
+      receiptHtml.slice(0, lastTableClose) +
+      rowHtml +
+      "\n" +
+      receiptHtml.slice(lastTableClose)
+    );
   }
 
-  // 3. Fallback: prepend inside the first <tbody> or <table>
-  const tbodyOrTableOpenRegex = /<(?:tbody|table)\b[^>]*>/i;
-  if (tbodyOrTableOpenRegex.test(html)) {
-    return html.replace(tbodyOrTableOpenRegex, (match) => `${match}\n${rowHtml}`);
-  }
-
-  // 4. Fallback: prepend inside <main> or at the very start of the receipt HTML
-  const mainOpenRegex = /<main\b[^>]*>/i;
-  if (mainOpenRegex.test(html)) {
-    return html.replace(mainOpenRegex, (match) => `${match}\n${blockHtml}\n`);
-  }
-
-  return `${blockHtml}\n${html}`;
+  return `${receiptHtml}\n${rowHtml}`;
 }
