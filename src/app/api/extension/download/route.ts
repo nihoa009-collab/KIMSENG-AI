@@ -3,13 +3,7 @@ import path from "node:path";
 import type { NextRequest } from "next/server";
 
 const EXTENSION_FOLDER_NAME = "KS-Driver-Print-Extension";
-const EXTENSION_FILES = [
-  "manifest.json",
-  "driver-print.js",
-  "kimseng-auto-open.js",
-  "styles.css",
-  "README.md",
-] as const;
+const EXTENSION_FILES = ["manifest.json", "driver-print.js", "styles.css", "README.md"] as const;
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);

@@ -139,11 +139,6 @@ export function BookMeBusCard({
       ? `${getBookMeBusLocationName(booking.fromId)} → ${getBookMeBusLocationName(booking.toId)}`
       : `${booking.fromRaw || "?"} → ${booking.toRaw || "?"}`;
 
-  const openTargetUrl =
-    booking.departureTime && !booking.targetUrl.includes("#ks_time=")
-      ? `${booking.targetUrl}#ks_time=${encodeURIComponent(booking.departureTime.trim())}`
-      : booking.targetUrl;
-
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700">
       {/* Header */}
@@ -181,7 +176,7 @@ export function BookMeBusCard({
             </a>
           )}
           <a
-            href={openTargetUrl}
+            href={booking.targetUrl}
             target="_blank"
             rel="noreferrer"
             className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
@@ -216,7 +211,7 @@ export function BookMeBusCard({
           <div className="mt-0.5 font-mono text-sm font-semibold text-blue-700 dark:text-blue-400">
             {booking.departureTime ? (
               <a
-                href={openTargetUrl}
+                href={booking.targetUrl}
                 target="_blank"
                 rel="noreferrer"
                 title="Open this departure date & route on BookMeBus to view seats"

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "KS Express — 80mm Driver Ticket Print",
-  "version": "1.2.0",
-  "description": "Double-click BookMeBus's Print button for 80mm Driver Print (16px default, zero top margin, no QR), and auto-open the exact departure time seat view from KS BOT links on BookMeBus & Kimseng Express.",
+  "version": "1.1.5",
+  "description": "Double-click BookMeBus's Print button to open the 80mm Driver Print customization modal (16px default) with bold driver phone and Khmer wait-location above 'Thank you!', zero top margin above the logo, and QR removal.",
   "content_scripts": [
     {
       "matches": ["https://kimsengexpress.bookmebus.com/*"],
@@ -14,11 +14,6 @@
       "js": ["driver-print.js"],
       "world": "MAIN",
       "run_at": "document_start"
-    },
-    {
-      "matches": ["https://admin.kimsengexpress.com/*"],
-      "js": ["kimseng-auto-open.js"],
-      "run_at": "document_idle"
     }
   ]
 }
