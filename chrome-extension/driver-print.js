@@ -485,6 +485,8 @@
     return m && m[1] ? m[1] : "";
   }
 
+  var COMPACT_PAGE_STYLE_ID = "ks-dp-compact-page-style";
+
   function removeInjectedRows(root) {
     if (!root) return;
     var existing = root.querySelectorAll("tr.ks-driver-print-row");
@@ -493,11 +495,174 @@
     }
   }
 
+  function clearRootModifications(root) {
+    if (!root) return;
+    removeInjectedRows(root);
+    root.classList.remove("ks-driver-compact");
+    var hiddenEls = root.querySelectorAll(".ks-driver-hidden-qr, .ks-driver-hidden-spacer");
+    for (var i = 0; i < hiddenEls.length; i++) {
+      hiddenEls[i].classList.remove("ks-driver-hidden-qr", "ks-driver-hidden-spacer");
+    }
+  }
+
+  function disableCompactPrintPageStyle() {
+    if (document.documentElement) {
+      document.documentElement.classList.remove("ks-driver-compact-print");
+    }
+    if (document.body) {
+      document.body.classList.remove("ks-driver-compact-print");
+    }
+    var styleEl = document.getElementById(COMPACT_PAGE_STYLE_ID);
+    if (styleEl) {
+      styleEl.remove();
+    }
+  }
+
+  function enableCompactPrintPageStyle() {
+    disableCompactPrintPageStyle();
+    if (document.documentElement) {
+      document.documentElement.classList.add("ks-driver-compact-print");
+    }
+    if (document.body) {
+      document.body.classList.add("ks-driver-compact-print");
+    }
+    var styleEl = document.createElement("style");
+    styleEl.id = COMPACT_PAGE_STYLE_ID;
+    styleEl.textContent =
+      "@media print { @page { margin: 0mm 1.5mm 2mm 1.5mm !important; } }";
+    (document.head || document.documentElement).appendChild(styleEl);
+  }
+
+  function restoreOriginalReceipt(root) {
+    clearRootModifications(root);
+    disableCompactPrintPageStyle();
+  }
+
+  function findTopLogoImg(root) {
+    var imgs = root.querySelectorAll("img");
+    var fallbackImg = null;
+    for (var i = 0; i < imgs.length; i++) {
+      var img = imgs[i];
+      var src = img.getAttribute("src") || "";
+      var alt = img.getAttribute("alt") || "";
+      var cls = typeof img.className === "string" ? img.className : "";
+      if (/reservation_qr_codes|qr[_-]?code|\bqr\b/i.test(src + " " + alt + " " + cls)) {
+        continue;
+      }
+      if (/logo/i.test(cls + " " + src + " " + alt)) {
+        return img;
+      }
+      if (!fallbackImg) {
+        fallbackImg = img;
+      }
+    }
+    return fallbackImg;
+  }
+
+  function hideQrCodeInRoot(root) {
+    if (!root) return;
+    var candidates = root.querySelectorAll("img, canvas, svg");
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      var src = el.getAttribute("src") || "";
+      var alt = el.getAttribute("alt") || "";
+      var id = el.id || "";
+      var cls = typeof el.className === "string" ? el.className : "";
+      var parent = el.parentElement;
+      var parentMeta = parent
+        ? (parent.id || "") +
+          " " +
+          (typeof parent.className === "string" ? parent.className : "")
+        : "";
+
+      if (/\blogo\b|logo-gray/i.test(cls + " " + src + " " + alt)) {
+        continue;
+      }
+
+      var meta = src + " " + alt + " " + id + " " + cls + " " + parentMeta;
+      if (!/reservation_qr_codes|qr[_-]?code|\bqr\b/i.test(meta)) {
+        continue;
+      }
+
+      var row = typeof el.closest === "function" ? el.closest("tr") : null;
+      if (row) {
+        var rowText = (row.textContent || "").replace(/\s+/g, " ").trim();
+        if (!/Thank\s*you|សូមអរគុណ|Reservation|Seat|Amount/i.test(rowText)) {
+          row.classList.add("ks-driver-hidden-qr");
+          continue;
+        }
+      }
+
+      el.classList.add("ks-driver-hidden-qr");
+      if (parent && (parent.tagName === "DIV" || parent.tagName === "P")) {
+        var parentText = (parent.textContent || "").replace(/\s+/g, " ").trim();
+        if (!parentText) {
+          parent.classList.add("ks-driver-hidden-qr");
+        }
+      }
+      if (el.previousElementSibling && el.previousElementSibling.tagName === "BR") {
+        el.previousElementSibling.classList.add("ks-driver-hidden-qr");
+      }
+      if (el.nextElementSibling && el.nextElementSibling.tagName === "BR") {
+        el.nextElementSibling.classList.add("ks-driver-hidden-qr");
+      }
+    }
+
+    var rows = root.querySelectorAll("tr");
+    for (var r = 0; r < rows.length; r++) {
+      var tr = rows[r];
+      if (tr.classList.contains("ks-driver-hidden-qr")) continue;
+      var trHtml = tr.innerHTML || "";
+      var trText = (tr.textContent || "").replace(/[\s\u00a0]+/g, "");
+      if (/reservation_qr_codes|qr[_-]?code/i.test(trHtml) && !trText) {
+        tr.classList.add("ks-driver-hidden-qr");
+      }
+    }
+  }
+
+  function compactTopSpacingInRoot(root) {
+    if (!root) return;
+    root.classList.add("ks-driver-compact");
+
+    var logoImg = findTopLogoImg(root);
+    if (!logoImg) return;
+
+    var logoRow = typeof logoImg.closest === "function" ? logoImg.closest("tr") : null;
+    if (logoRow) {
+      var prev = logoRow.previousElementSibling;
+      while (prev) {
+        var prevHasImg = Boolean(prev.querySelector("img"));
+        var prevText = (prev.textContent || "").replace(/[\s\u00a0]+/g, "");
+        if (!prev.classList.contains("ks-driver-print-row") && !prevHasImg && !prevText) {
+          prev.classList.add("ks-driver-hidden-spacer");
+        }
+        prev = prev.previousElementSibling;
+      }
+    }
+
+    if (logoImg.parentElement) {
+      var child = logoImg.previousElementSibling;
+      while (child) {
+        if (child.tagName === "BR") {
+          child.classList.add("ks-driver-hidden-spacer");
+        } else {
+          break;
+        }
+        child = child.previousElementSibling;
+      }
+    }
+  }
+
   function findThankYouRow(root) {
     var rows = root.querySelectorAll("tr");
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
-      if (row.classList.contains("ks-driver-print-row")) continue;
+      if (
+        row.classList.contains("ks-driver-print-row") ||
+        row.classList.contains("ks-driver-hidden-qr")
+      ) {
+        continue;
+      }
       var text = row.textContent || "";
       var html = row.innerHTML || "";
       if (
@@ -553,7 +718,10 @@
   }
 
   function injectDriverBoxIntoRoot(root, phoneText, locationText, fontSizePx) {
-    removeInjectedRows(root);
+    clearRootModifications(root);
+    hideQrCodeInRoot(root);
+    compactTopSpacingInRoot(root);
+
     var rowEl = buildDriverRowElement(root.ownerDocument, phoneText, locationText, fontSizePx);
     if (!rowEl) return;
 
@@ -889,6 +1057,14 @@
 
     function printWithDriverBox() {
       injectDriverBoxIntoRoot(printView, phoneInput.value, locTextarea.value, fontSize);
+      enableCompactPrintPageStyle();
+      window.addEventListener(
+        "afterprint",
+        function () {
+          disableCompactPrintPageStyle();
+        },
+        { once: true }
+      );
       cleanup();
       window.setTimeout(function () {
         nativePrint();
@@ -896,7 +1072,7 @@
     }
 
     function printOriginal() {
-      removeInjectedRows(printView);
+      restoreOriginalReceipt(printView);
       cleanup();
       window.setTimeout(function () {
         nativePrint();
@@ -939,7 +1115,9 @@
 
     if (!targetRoot || !isPassengerReceipt || intentMode !== "custom") {
       if (targetRoot) {
-        removeInjectedRows(targetRoot);
+        restoreOriginalReceipt(targetRoot);
+      } else {
+        disableCompactPrintPageStyle();
       }
       return nativePrint();
     }

@@ -281,6 +281,8 @@ export interface DriverBoxRenderOptions {
   phoneText: string;
   locationText: string;
   fontSizePx?: number;
+  hideQrCode?: boolean;
+  compactTop?: boolean;
 }
 
 /**
@@ -311,31 +313,95 @@ export function buildDriverBoxRowHtml({
 }
 
 /**
- * Injects the Driver Box row into the BookMeBus receipt HTML immediately before the "Thank you!" row.
+ * Strips the reservation QR code row/image from BookMeBus receipt HTML to save 80mm thermal paper.
+ */
+export function stripQrCodeFromReceiptHtml(receiptHtml: string): string {
+  let html = receiptHtml;
+
+  html = html.replace(
+    /<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?(?:reservation_qr_codes|qr[_-]?code)[\s\S]*?<\/tr>/gi,
+    (rowHtml) => {
+      const textOnly = rowHtml
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (/Thank\s*you|សូមអរគុណ|Reservation|Seat|Amount/i.test(textOnly)) {
+        return rowHtml.replace(
+          /(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>(?:\s*<br\s*\/?>)*/gi,
+          ""
+        );
+      }
+      return "";
+    }
+  );
+
+  html = html.replace(
+    /<(?:p|div)\b[^>]*>\s*(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>\s*(?:<br\s*\/?>\s*)*<\/(?:p|div)>/gi,
+    ""
+  );
+  html = html.replace(
+    /(?:<br\s*\/?>\s*)*<img\b[^>]*(?:reservation_qr_codes|qr[_-]?code)[^>]*>(?:\s*<br\s*\/?>)*/gi,
+    ""
+  );
+
+  return html;
+}
+
+/**
+ * Removes empty leading spacer rows and <br> tags before the receipt logo to compact top whitespace.
+ */
+export function compactTopReceiptHtml(receiptHtml: string): string {
+  let html = receiptHtml;
+
+  html = html.replace(
+    /(<(?:table|tbody)\b[^>]*>\s*)(?:<tr\b[^>]*>(?:\s*<td\b[^>]*>(?:\s|&nbsp;|<br\s*\/?>)*<\/td>\s*)+<\/tr>\s*)+/gi,
+    "$1"
+  );
+
+  html = html.replace(
+    /(?:<br\s*\/?>\s*)+(?=<img\b(?![^>]*(?:reservation_qr_codes|qr[_-]?code))[^>]*>)/gi,
+    ""
+  );
+
+  return html;
+}
+
+/**
+ * Injects the Driver Box row into the BookMeBus receipt HTML immediately before the "Thank you!" row,
+ * while removing the QR code and compacting top margin/whitespace above the logo.
  */
 export function injectDriverBoxIntoReceiptHtml(
   receiptHtml: string,
   options: DriverBoxRenderOptions
 ): string {
+  let html = receiptHtml;
+  if (options.hideQrCode !== false) {
+    html = stripQrCodeFromReceiptHtml(html);
+  }
+  if (options.compactTop !== false) {
+    html = compactTopReceiptHtml(html);
+  }
+
   const rowHtml = buildDriverBoxRowHtml(options);
-  if (!rowHtml) return receiptHtml;
+  if (!rowHtml) return html;
 
   // Match the <tr> containing "Thank you", Khmer "សូមអរគុណ", or QR code image
   const thankYouTrRegex =
     /<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?(?:Thank\s*you|សូមអរគុណ|reservation_qr_codes|qr_code)[\s\S]*?<\/tr>/i;
-  if (thankYouTrRegex.test(receiptHtml)) {
-    return receiptHtml.replace(thankYouTrRegex, (match) => `${rowHtml}\n${match}`);
+  if (thankYouTrRegex.test(html)) {
+    return html.replace(thankYouTrRegex, (match) => `${rowHtml}\n${match}`);
   }
 
-  const lastTableClose = receiptHtml.lastIndexOf("</table>");
+  const lastTableClose = html.lastIndexOf("</table>");
   if (lastTableClose !== -1) {
     return (
-      receiptHtml.slice(0, lastTableClose) +
+      html.slice(0, lastTableClose) +
       rowHtml +
       "\n" +
-      receiptHtml.slice(lastTableClose)
+      html.slice(lastTableClose)
     );
   }
 
-  return `${receiptHtml}\n${rowHtml}`;
+  return `${html}\n${rowHtml}`;
 }

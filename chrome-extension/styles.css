@@ -244,8 +244,36 @@
   color: #000;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  padding: 10px;
+  padding: 4px 10px 10px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.ks-driver-hidden-qr,
+.ks-driver-hidden-spacer {
+  display: none !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+/* Zero out HTML/CSS top margin & padding above the logo */
+.ks-driver-compact,
+.ks-driver-compact main,
+.ks-driver-compact main > table,
+.ks-driver-compact > table {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+.ks-driver-compact table:first-of-type > tbody > tr:first-child > td,
+.ks-driver-compact table:first-of-type > tr:first-child > td,
+.ks-driver-compact .logo-gray {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+
+.ks-driver-compact .logo-gray {
+  margin-bottom: 2px !important;
 }
 
 /* Override BookMeBus print-view 10px table cell rule */
@@ -316,6 +344,23 @@
     padding: 7px 6px !important;
     text-align: center !important;
     background: #fff !important;
+  }
+
+  html.ks-driver-compact-print,
+  body.ks-driver-compact-print,
+  body.ks-driver-compact-print .print-view,
+  body.ks-driver-compact-print main,
+  body.ks-driver-compact-print main > table,
+  body.ks-driver-compact-print .ks-driver-compact,
+  body.ks-driver-compact-print .ks-driver-compact table:first-of-type > tbody > tr:first-child > td,
+  body.ks-driver-compact-print .ks-driver-compact table:first-of-type > tr:first-child > td,
+  body.ks-driver-compact-print .ks-driver-compact .logo-gray {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+  }
+
+  body.ks-driver-compact-print .ks-driver-compact .logo-gray {
+    margin-bottom: 2px !important;
   }
 
   .print-view .ks-driver-phone {
