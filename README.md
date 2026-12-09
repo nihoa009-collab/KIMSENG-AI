@@ -79,16 +79,16 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - Persistent **Clear History** / **Restore All** backed by **Neon Postgres** when `DATABASE_URL`/`POSTGRES_URL` is configured (with automatic hourly pruning to stay within the 500 MB free tier; see [`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)), or local JSON stores in `data/` when running without Postgres.
 - **Per-Device Session Isolation (`src/lib/device-session.ts`):** Each staff browser gets an `HttpOnly` `ks_device_id` cookie isolating its own Kimseng Express and BookMeBus login sessions in `ks_app_state`.
 
-### 6. 80mm Driver Ticket Print & Khmer Description Helper (`chrome-extension/` v1.2.6)
+### 6. 80mm Driver Ticket Print & Khmer Description Helper (`chrome-extension/` v1.2.8)
 - **Chrome / Edge Extension (`chrome-extension/`):**
-  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `v1.2.6`).
+  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `v1.2.8`).
   - **Self-Serve Team Installer on Vercel (`Print Extension` header button → `/api/extension/download`):** Teammates can click **Save Extension Folder (No Unzip)** (uses Chrome/Edge's File System Access API to write the `KS-Driver-Print-Extension` folder directly with zero extraction) or **Download ZIP**, then **Load unpacked** in `chrome://extensions`.
-  - **Live Khmer Wait Words Description Autocomplete (`description-autocomplete.js`):** Focusing or typing in BookMeBus's **Description** box (`sell_tickets` / `reservations`) opens a floating overlay directly below it with route-categorized Khmer pickup phrases (`SR » PP`, `PP » MK`, `KP » PP`, `Driver Notes`), pinned quick tags (`មកដល់`, `តេរួច`, `យកលុយ`, `Pickup`, `Code:`, `Onederz`), `Tab`/click insertion, and custom phrase saving (`+ Add Word`, `+ Save Box`) persisted in `localStorage` under `ks_desc_phrases_v1`.
+  - **Live Khmer Wait Words Description Autocomplete (`description-autocomplete.js`):** Focusing or typing in BookMeBus's **Description** box (`sell_tickets` / `reservations`) opens a floating overlay directly below it with route-categorized Khmer pickup phrases (`SR » PP`, `PP » MK`, `KP » PP`, `Driver Notes`), 14 pinned quick tags (`មកដល់`, `តេរួច`, `យកលុយ`, `Pickup`, `Code:`, `Onederz`, `តេអត់ចូល`, `លេខជាប់រវល់`, `តេចុចបិទ`, `ទៅមុន`, `យឺតម៉ោង`, `កក់ខុសទិសដៅ`, `កក់ខុសម៉ោង`, `យក`), `Tab`/click insertion, and custom phrase saving (`+ Add Word`, `+ Save Box`) persisted in `localStorage` under `ks_desc_phrases_v1`.
   - **Single-click** BookMeBus's original **Print** button → prints the unmodified BookMeBus receipt normally.
   - **Double-click** BookMeBus's original **Print** button → opens the **80mm Driver Print** customization modal before Chrome's native print dialog.
   - Default font size **`16px`** (switchable to `20px` or `24px`, persisted per browser in `localStorage` under `ks_driver_print_font_size_v2`).
   - Bold **Driver Phone + Khmer Wait Location** box placed **directly above `Thank you!`** (with zero HTML/CSS top margin above the logo and the QR code removed to save thermal paper).
-  - Auto-detects Cambodian/embedded phone numbers and strips payment/office noise from Khmer wait locations, with editable/saveable **Quick Wait Location Chips** and a live `302px` receipt preview.
+  - Auto-detects Cambodian/embedded phone numbers and strips payment/office noise from Khmer wait locations, embeds the same modern dark **Khmer Wait Words** suggestion panel directly inside the modal (14 pinned quick tags, live Khmer/keyword filtering, `Tab` autocomplete, `+ Save Box`, `+ Add Word`, sharing `ks_desc_phrases_v1`), and renders a live `302px` receipt preview.
 
 ---
 

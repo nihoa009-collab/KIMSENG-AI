@@ -935,6 +935,10 @@
     locTextarea.placeholder = "Auto-detected Khmer wait location, or paste/edit manually...";
     locTextarea.value = locVal;
 
+    var suggestApi = window.__ksKhmerSuggest;
+    var hasModernSuggest = Boolean(suggestApi && typeof suggestApi.mountInlinePanel === "function");
+    var suggestController = null;
+
     var helperBtns = document.createElement("div");
     helperBtns.className = "ks-dp-btn-row";
 
@@ -945,6 +949,7 @@
     btnAuto.addEventListener("click", function () {
       locTextarea.value = extraction.detectedLocation;
       refreshPreview();
+      if (suggestController) suggestController.refresh();
     });
 
     var btnFull = document.createElement("button");
@@ -955,6 +960,7 @@
     btnFull.addEventListener("click", function () {
       locTextarea.value = extraction.rawDescription;
       refreshPreview();
+      if (suggestController) suggestController.refresh();
     });
 
     var btnClear = document.createElement("button");
@@ -964,72 +970,81 @@
     btnClear.addEventListener("click", function () {
       locTextarea.value = "";
       refreshPreview();
-    });
-
-    var btnSaveChip = document.createElement("button");
-    btnSaveChip.type = "button";
-    btnSaveChip.className = "ks-dp-btn-sm";
-    btnSaveChip.textContent = "+ Save Quick Chip";
-    btnSaveChip.addEventListener("click", function () {
-      var val = locTextarea.value.trim();
-      if (!val || presets.indexOf(val) !== -1) return;
-      presets = [val].concat(presets).slice(0, 20);
-      writePresets(presets);
-      renderChips();
+      if (suggestController) suggestController.refresh();
     });
 
     helperBtns.appendChild(btnAuto);
     helperBtns.appendChild(btnFull);
     helperBtns.appendChild(btnClear);
-    helperBtns.appendChild(btnSaveChip);
 
     locField.appendChild(locLabelRow);
     locField.appendChild(locTextarea);
     locField.appendChild(helperBtns);
 
-    // Quick chips
-    var chipsField = document.createElement("div");
-    chipsField.className = "ks-dp-field";
-    var chipsTitle = document.createElement("div");
-    chipsTitle.className = "ks-dp-ref-title";
-    chipsTitle.textContent = "Quick Wait Locations (Click to add)";
-    var chipsWrap = document.createElement("div");
-    chipsWrap.className = "ks-dp-chips";
-    chipsField.appendChild(chipsTitle);
-    chipsField.appendChild(chipsWrap);
+    var suggestOrChipsField = document.createElement("div");
+    suggestOrChipsField.className = "ks-dp-field";
 
-    function renderChips() {
-      chipsWrap.innerHTML = "";
-      presets.forEach(function (preset) {
-        var chip = document.createElement("span");
-        chip.className = "ks-dp-chip";
-        var addBtn = document.createElement("button");
-        addBtn.type = "button";
-        addBtn.className = "ks-dp-chip-btn";
-        addBtn.textContent = preset;
-        addBtn.addEventListener("click", function () {
-          var cur = locTextarea.value.trim();
-          if (!cur) locTextarea.value = preset;
-          else if (cur.indexOf(preset) === -1) locTextarea.value = cur + "\n" + preset;
-          refreshPreview();
-        });
-        var delBtn = document.createElement("button");
-        delBtn.type = "button";
-        delBtn.className = "ks-dp-chip-del";
-        delBtn.textContent = "×";
-        delBtn.addEventListener("click", function () {
-          presets = presets.filter(function (p) {
-            return p !== preset;
-          });
-          writePresets(presets);
-          renderChips();
-        });
-        chip.appendChild(addBtn);
-        chip.appendChild(delBtn);
-        chipsWrap.appendChild(chip);
+    if (hasModernSuggest) {
+      suggestController = suggestApi.mountInlinePanel(locTextarea, {
+        maxRows: 2,
+        onValueChange: refreshPreview
       });
+      suggestOrChipsField.appendChild(suggestController.element);
+    } else {
+      var btnSaveChip = document.createElement("button");
+      btnSaveChip.type = "button";
+      btnSaveChip.className = "ks-dp-btn-sm";
+      btnSaveChip.textContent = "+ Save Quick Chip";
+      btnSaveChip.addEventListener("click", function () {
+        var val = locTextarea.value.trim();
+        if (!val || presets.indexOf(val) !== -1) return;
+        presets = [val].concat(presets).slice(0, 20);
+        writePresets(presets);
+        renderChips();
+      });
+      helperBtns.appendChild(btnSaveChip);
+
+      var chipsTitle = document.createElement("div");
+      chipsTitle.className = "ks-dp-ref-title";
+      chipsTitle.textContent = "Quick Wait Locations (Click to add)";
+      var chipsWrap = document.createElement("div");
+      chipsWrap.className = "ks-dp-chips";
+      suggestOrChipsField.appendChild(chipsTitle);
+      suggestOrChipsField.appendChild(chipsWrap);
+
+      function renderChips() {
+        chipsWrap.innerHTML = "";
+        presets.forEach(function (preset) {
+          var chip = document.createElement("span");
+          chip.className = "ks-dp-chip";
+          var addBtn = document.createElement("button");
+          addBtn.type = "button";
+          addBtn.className = "ks-dp-chip-btn";
+          addBtn.textContent = preset;
+          addBtn.addEventListener("click", function () {
+            var cur = locTextarea.value.trim();
+            if (!cur) locTextarea.value = preset;
+            else if (cur.indexOf(preset) === -1) locTextarea.value = cur + "\n" + preset;
+            refreshPreview();
+          });
+          var delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "ks-dp-chip-del";
+          delBtn.textContent = "×";
+          delBtn.addEventListener("click", function () {
+            presets = presets.filter(function (p) {
+              return p !== preset;
+            });
+            writePresets(presets);
+            renderChips();
+          });
+          chip.appendChild(addBtn);
+          chip.appendChild(delBtn);
+          chipsWrap.appendChild(chip);
+        });
+      }
+      renderChips();
     }
-    renderChips();
 
     // Original description reference
     var refBox = document.createElement("div");
@@ -1070,7 +1085,7 @@
 
     leftCol.appendChild(phoneField);
     leftCol.appendChild(locField);
-    leftCol.appendChild(chipsField);
+    leftCol.appendChild(suggestOrChipsField);
     leftCol.appendChild(refBox);
     leftCol.appendChild(actions);
 
@@ -1080,6 +1095,7 @@
     modal.appendChild(body);
     overlay.appendChild(modal);
     document.body.appendChild(overlay);
+    if (suggestController) suggestController.refresh();
 
     function refreshPreview() {
       injectDriverBoxIntoRoot(previewCard, phoneInput.value, locTextarea.value, fontSize);
@@ -1087,6 +1103,7 @@
 
     function cleanup() {
       document.removeEventListener("keydown", onKeyDown);
+      if (suggestController) suggestController.destroy();
       overlay.remove();
     }
 
@@ -1115,6 +1132,7 @@
     }
 
     function onKeyDown(e) {
+      if (e.defaultPrevented) return;
       if (e.key === "Escape") {
         cleanup();
       } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {

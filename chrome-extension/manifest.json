@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KS Express — 80mm Driver Ticket Print",
-  "version": "1.2.6",
+  "version": "1.2.8",
   "description": "80mm Driver Print modal (16px default, bold phone + Khmer wait-location above 'Thank you!'), plus a live Khmer Wait Words autocomplete overlay below Description.",
   "content_scripts": [
     {

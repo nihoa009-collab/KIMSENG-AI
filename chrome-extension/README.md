@@ -20,7 +20,7 @@
 2. In the **80mm Driver Print** preview popup, you can edit:
    - **Driver Phone(s)** auto-formatted (`088 366 3318`), including extra phones found inside `Description`.
    - **Khmer Wait Location** auto-detected with payment/office noise stripped—editable if you ever want to paste or adjust manually (with `16px` default font size, switchable to `20px` or `24px`).
-   - **Quick Wait Location Chips** (click to insert, `+ Save Quick Chip` to save frequent spots).
+   - **Khmer Wait Words Suggestion Panel** right below the wait location box — shares the same modern dark panel, 14 pinned quick tags (`មកដល់`, `តេរួច`, `យកលុយ`, `Pickup`, `Code:`, `Onederz`, `តេអត់ចូល`, `លេខជាប់រវល់`, `តេចុចបិទ`, `ទៅមុន`, `យឺតម៉ោង`, `កក់ខុសទិសដៅ`, `កក់ខុសម៉ោង`, `យក`), live Khmer/keyword filtering (`Tab` to autocomplete), `+ Save Box`, and `+ Add Word` dictionary as the `Description` overlay.
    - **Original Description & Pickup** box right below so you can copy any part manually if needed.
    - **Live 80mm Receipt Preview** showing the bold box right above `Thank you!`, zero top margin above the logo, and the QR code removed.
 3. Click **Print 80mm Ticket** (or press `Ctrl+Enter`).

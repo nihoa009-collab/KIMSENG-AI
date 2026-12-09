@@ -12,7 +12,7 @@
 
 #ks-dp-modal {
   width: 100%;
-  max-width: 960px;
+  max-width: 1000px;
   max-height: 92vh;
   background: #ffffff;
   color: #0f172a;
@@ -54,7 +54,7 @@
   padding: 18px 20px;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: 1.25fr 0.95fr;
+  grid-template-columns: 1.35fr 0.9fr;
   gap: 20px;
 }
 
@@ -390,10 +390,9 @@
   }
 }
 
-/* Description Khmer familiar words overlay */
-#ks-desc-overlay {
-  position: fixed;
-  z-index: 2147483646;
+/* Description Khmer familiar words overlay + inline modal suggestion panel */
+#ks-desc-overlay,
+.ks-dp-suggest-panel {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -402,9 +401,24 @@
   color: #f8fafc;
   border: 1px solid #38bdf8;
   border-radius: 10px;
-  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.55);
   box-sizing: border-box;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Khmer OS Battambang", "Noto Sans Khmer", Arial, sans-serif;
+}
+
+#ks-desc-overlay {
+  position: fixed;
+  z-index: 2147483646;
+  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.55);
+}
+
+.ks-dp-suggest-panel {
+  position: static;
+  width: 100%;
+  box-shadow: 0 8px 22px rgba(2, 6, 23, 0.22);
+}
+
+.ks-dp-suggest-panel .ks-desc-row2 {
+  align-items: flex-start;
 }
 
 .ks-desc-pinned-row {
