@@ -1,8 +1,8 @@
-# KS BOT — Unified Auto-Detect Booking Workspace
+# KS AI — Unified Auto-Detect Booking Workspace
 
-KS BOT is a Next.js automation dashboard (deployed on Vercel `sin1` with Neon Postgres or local JSON fallback) for **Kimseng Express** (`https://admin.kimsengexpress.com`) and **BookMeBus** (`https://kimsengexpress.bookmebus.com`).
+KS AI is a Next.js automation dashboard (deployed on Vercel `sin1` with Neon Postgres or local JSON fallback) for **Kimseng Express** (`https://admin.kimsengexpress.com`) and **BookMeBus** (`https://kimsengexpress.bookmebus.com`).
 
-Paste any supported booking message into the single **Input Booking Information** box and press **`Enter`** (`Ctrl+Enter` for a new line)—KS BOT automatically detects the input format, routes it to the target portal, executes via fast direct REST API calls (`~1–2s` in headless mode) or visible Playwright Chromium, isolates login sessions per staff browser (`ks_device_id` cookie), and displays live transactions and conflict details.
+Paste any supported booking message into the single **Input Booking Information** box and press **`Enter`** (`Ctrl+Enter` for a new line)—KS AI automatically detects the input format, routes it to the target portal, executes via fast direct REST API calls (`~1–2s` in headless mode) or visible Playwright Chromium, isolates login sessions per staff browser (`ks_device_id` cookie), and displays live transactions and conflict details.
 
 > **Pending / Next Tasks:**
 > - **BookMeBus Departure List / Seat-Grid Features (API Discovered & Verified):** Exact UI path and JSON endpoints are documented below—ready to build BookMeBus occupied-seat conflict info, an in-app seat grid, or 1-click full-van Driver Sheets.
@@ -54,6 +54,7 @@ No manual portal switcher or format selector is needed. Pasting single, multi-bl
 | **Telegram Booking** (`--- [NEW BOOKING FROM ] ---`, `<Departure>`, `<Seat Number>`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s); uses Kimseng defaults | **Kimseng Express** |
 | **BookMeBus Reservation Detail** (`Reservation No....`, `Direction`, `Departure date`, `Departure time`, `Seat(s)` e.g. `VIP VAN (8)`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s) (`"8"`); uses Kimseng defaults | **Kimseng Express** |
 | **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `Channel:`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>`; `Channel: Kimseng - WEB` → Agency **WEB KS** (`8135`), Description `WEB <Ticket ID>` | **BookMeBus** |
+| **redBus Notification** (`New Ticket Booked on redBus`, `Phone:`, `PNR:`) | Extracts `PNR` and client `Phone` (ignoring `Boarding Point Contact`), looks up `R-<PNR>` on BookMeBus, and updates `contact_phone` via 3 direct HTTP calls (`< 3s`) | **BookMeBus (Edit Phone)** |
 
 ### 2. Execution Controls & Shortcuts
 - **Execute Task** primary button:
@@ -72,6 +73,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - Selects `Ticket type = Agency` (`SUNWAY` or `SIMA`) and sets Description (`SUNWAY KS...` / `SIMA KS...`).
 - **Cambodia numbers** (`+855...`, `0...`) are filled directly into Mobile number and held.
 - **Foreign numbers** (non-`+855`) initially hold using **`012786000`**, then immediately update the held ticket's phone number to the customer's original international number.
+- **redBus Phone Update (`taskType: "edit_phone"`):** Searches `R-<PNR>` directly, preserves existing reservation fields (`description`, `email`, `secondary_contact_phone`, `pickup_*`, `departure_time`), updates `contact_phone` to the client's number, and submits in 3 direct HTTP calls (`< 3s`).
 
 ### 5. Live Activity, Persistent History & Multi-Staff Team Storage
 - **Kimseng Live**, **BookMeBus Live**, and merged **Booking Queue** tabs.

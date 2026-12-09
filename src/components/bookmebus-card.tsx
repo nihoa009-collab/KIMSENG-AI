@@ -19,6 +19,7 @@ interface BookMeBusCardProps {
   onSaveEdit: (
     id: string,
     patch: {
+      ticketId?: string;
       fromId: number | null;
       toId: number | null;
       bookmebusDate: string;
@@ -74,6 +75,7 @@ export function BookMeBusCard({
   onDelete,
 }: BookMeBusCardProps) {
   const [editing, setEditing] = useState(false);
+  const [ticketId, setTicketId] = useState(booking.ticketId);
   const [fromId, setFromId] = useState<string>(booking.fromId !== null ? String(booking.fromId) : "");
   const [toId, setToId] = useState<string>(booking.toId !== null ? String(booking.toId) : "");
   const [bookmebusDate, setBookmebusDate] = useState(booking.bookmebusDate);
@@ -86,19 +88,37 @@ export function BookMeBusCard({
   const [phoneRaw, setPhoneRaw] = useState(booking.phoneRaw);
   const [saving, setSaving] = useState(false);
 
-  const badge = STATUS_BADGE[booking.status];
-  const canExecute =
-    !isBusy &&
-    booking.status !== "processing" &&
-    booking.status !== "booked" &&
-    booking.fromId !== null &&
-    booking.toId !== null &&
-    booking.agencyId !== null &&
-    Boolean(booking.bookmebusDate) &&
-    Boolean(booking.departureTime) &&
-    booking.seats.length > 0;
+  const isPhoneEdit = booking.taskType === "edit_phone";
+  const baseBadge = STATUS_BADGE[booking.status];
+  const badge = isPhoneEdit
+    ? {
+        ...baseBadge,
+        label:
+          booking.status === "queued"
+            ? "Pending Phone Update"
+            : booking.status === "booked"
+              ? "Phone Updated"
+              : baseBadge.label,
+      }
+    : baseBadge;
+  const canExecute = isPhoneEdit
+    ? !isBusy &&
+      booking.status !== "processing" &&
+      booking.status !== "booked" &&
+      Boolean(booking.ticketId.trim()) &&
+      Boolean(booking.phoneRaw.trim())
+    : !isBusy &&
+      booking.status !== "processing" &&
+      booking.status !== "booked" &&
+      booking.fromId !== null &&
+      booking.toId !== null &&
+      booking.agencyId !== null &&
+      Boolean(booking.bookmebusDate) &&
+      Boolean(booking.departureTime) &&
+      booking.seats.length > 0;
 
   const handleOpenEdit = () => {
+    setTicketId(booking.ticketId);
     setFromId(booking.fromId !== null ? String(booking.fromId) : "");
     setToId(booking.toId !== null ? String(booking.toId) : "");
     setBookmebusDate(booking.bookmebusDate);
@@ -119,6 +139,7 @@ export function BookMeBusCard({
         .map((s) => s.trim())
         .filter(Boolean);
       await onSaveEdit(booking.id, {
+        ticketId: ticketId.trim(),
         fromId: fromId ? Number.parseInt(fromId, 10) : null,
         toId: toId ? Number.parseInt(toId, 10) : null,
         bookmebusDate: bookmebusDate.trim(),
@@ -249,18 +270,29 @@ export function BookMeBusCard({
       <div className="mt-2.5 grid grid-cols-1 gap-2 rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 text-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-950/30">
         <div>
           <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Ticket Type / Agency
+            {isPhoneEdit ? "Task / Agency" : "Ticket Type / Agency"}
           </span>
           <div className="mt-0.5 font-semibold text-slate-800 dark:text-slate-200">
-            Agency →{" "}
-            <span className="text-indigo-700 dark:text-indigo-400">
-              {booking.agencyName || "Not matched"}
-            </span>
+            {isPhoneEdit ? (
+              <>
+                redBus Phone Update →{" "}
+                <span className="font-mono text-cyan-700 dark:text-cyan-400">
+                  PNR {booking.ticketId || "—"}
+                </span>
+              </>
+            ) : (
+              <>
+                Agency →{" "}
+                <span className="text-indigo-700 dark:text-indigo-400">
+                  {booking.agencyName || "Not matched"}
+                </span>
+              </>
+            )}
           </div>
         </div>
         <div>
           <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Description
+            {isPhoneEdit ? "Passenger / Ref" : "Description"}
           </span>
           <div className="mt-0.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
             {booking.description || "—"}
@@ -272,7 +304,11 @@ export function BookMeBusCard({
           </span>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono font-semibold text-slate-800 dark:text-slate-200">
             <span>{booking.normalizedPhone || BOOKMEBUS_FALLBACK_CAMBODIA_PHONE}</span>
-            {booking.isForeignPhone ? (
+            {isPhoneEdit ? (
+              <span className="rounded bg-cyan-100 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300">
+                redBus → Edit Phone
+              </span>
+            ) : booking.isForeignPhone ? (
               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
                 Foreign → Hold {BOOKMEBUS_FALLBACK_CAMBODIA_PHONE} → Edit
               </span>
@@ -318,6 +354,21 @@ export function BookMeBusCard({
           onSubmit={handleSave}
           className="mt-3 grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 lg:grid-cols-4 dark:border-slate-700 dark:bg-slate-800/60"
         >
+          {isPhoneEdit && (
+            <label className="block text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">
+                PNR / Reservation No.
+              </span>
+              <input
+                type="text"
+                value={ticketId}
+                onChange={(e) => setTicketId(e.target.value)}
+                placeholder="20987811"
+                className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs dark:border-slate-600 dark:bg-slate-900"
+              />
+            </label>
+          )}
+
           <label className="block text-xs">
             <span className="font-medium text-slate-700 dark:text-slate-300">From</span>
             <select
@@ -463,8 +514,12 @@ export function BookMeBusCard({
               : dryRun
                 ? "Test Dry Run"
                 : booking.status === "conflict" || booking.status === "failed"
-                  ? "Retry Hold"
-                  : "Approve & Hold"}
+                  ? isPhoneEdit
+                    ? "Retry Update"
+                    : "Retry Hold"
+                  : isPhoneEdit
+                    ? "Update Phone"
+                    : "Approve & Hold"}
           </button>
         )}
 

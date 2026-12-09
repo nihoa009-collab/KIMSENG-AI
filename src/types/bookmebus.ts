@@ -1,8 +1,13 @@
 import type { BookingStatus } from "@/types/booking";
 
+export type BookMeBusTaskType = "hold" | "edit_phone";
+
 export interface ParsedBookMeBusBooking {
   rawText: string;
+  taskType?: BookMeBusTaskType;
   ticketId: string;
+  passengerName?: string;
+  refNo?: string;
   fromRaw: string;
   toRaw: string;
   fromId: number | null;

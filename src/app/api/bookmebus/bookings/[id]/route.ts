@@ -11,6 +11,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
   try {
     const { id } = await context.params;
     const body = (await request.json()) as {
+      ticketId?: string;
       fromId?: number | null;
       toId?: number | null;
       bookmebusDate?: string;
@@ -31,6 +32,7 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
         : undefined;
 
     const updated = await updateBookMeBusBooking(id, {
+      ticketId: body.ticketId,
       fromId: body.fromId,
       toId: body.toId,
       bookmebusDate: body.bookmebusDate?.trim(),

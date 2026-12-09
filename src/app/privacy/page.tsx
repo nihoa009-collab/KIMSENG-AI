@@ -90,7 +90,7 @@ export default function PrivacyPolicyPage() {
               For Kim Seng Express internal support or questions regarding this privacy policy,
               please contact your Kim Seng Express operations administrator or return to the{" "}
               <Link href="/" className="font-medium text-sky-400 underline hover:text-sky-300">
-                KS BOT Dashboard
+                KS AI Dashboard
               </Link>
               .
             </p>

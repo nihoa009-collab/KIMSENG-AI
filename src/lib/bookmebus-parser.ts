@@ -213,6 +213,19 @@ function parseBookMeBusDate(rawDate: string): {
     return { bookmebusDate: `${d}/${m}/${y}`, isoDate: `${y}-${m}-${d}` };
   }
 
+  // DD-Mon-YYYY or DD Mon YYYY (e.g. 10-Dec-2026)
+  const dMonY = trimmed.match(
+    /^(\d{1,2})[\s/-]+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[\s,/-]+(\d{4})/i
+  );
+  if (dMonY) {
+    const d = dMonY[1].padStart(2, "0");
+    const m = SHORT_MONTH_MAP[dMonY[2].toLowerCase()];
+    const y = dMonY[3];
+    if (m) {
+      return { bookmebusDate: `${d}/${m}/${y}`, isoDate: `${y}-${m}-${d}` };
+    }
+  }
+
   return { bookmebusDate: "", isoDate: "" };
 }
 
@@ -226,20 +239,78 @@ function parseBookMeBusSeats(rawSeatLine: string): string[] {
     .filter((s) => s.length > 0);
 }
 
+function advanceNewline(source: string, index: number): number {
+  let pos = index;
+  while (pos < source.length && source[pos] === "\n") {
+    pos++;
+  }
+  return pos;
+}
+
 function splitBookMeBusBlocks(input: string): string[] {
   const normalized = input.replace(/\r\n/g, "\n").trim();
   if (!normalized) return [];
 
-  const ticketMatches = [...normalized.matchAll(/(?:^|\n)Ticket ID\s*:/gi)];
-  if (ticketMatches.length > 1) {
-    // Also check if Transaction ID precedes Ticket ID
-    const txMatches = [...normalized.matchAll(/(?:^|\n)Transaction ID\s*:/gi)];
-    const anchors = txMatches.length === ticketMatches.length ? txMatches : ticketMatches;
+  const rawAnchors: number[] = [];
+  const txAnchors: number[] = [];
+
+  for (const m of normalized.matchAll(/(?:^|\n)\s*Transaction ID\s*:/gi)) {
+    if (typeof m.index === "number") {
+      const start = advanceNewline(normalized, m.index);
+      txAnchors.push(start);
+      rawAnchors.push(start);
+    }
+  }
+
+  for (const m of normalized.matchAll(/(?:^|\n)\s*Ticket ID\s*:/gi)) {
+    if (typeof m.index !== "number") continue;
+    const start = advanceNewline(normalized, m.index);
+    const prevTx = txAnchors.filter((pos) => pos < start).pop();
+    if (typeof prevTx === "number") {
+      const between = normalized.slice(prevTx, start);
+      const hasBodyFieldsBetween =
+        /(?:^|\n)\s*(?:Direction|Departure|Seat Number|By|Tel)\s*:/i.test(between);
+      if (!hasBodyFieldsBetween) {
+        continue;
+      }
+    }
+    rawAnchors.push(start);
+  }
+
+  const redBusHeaderAnchors: number[] = [];
+  for (const m of normalized.matchAll(
+    /(?:^|\n)\s*✅?\s*(?:សំបុត្រថ្មី\s*redBus|New\s+Ticket\s+Booked\s+on\s+redBus)/gi
+  )) {
+    if (typeof m.index === "number") {
+      const start = advanceNewline(normalized, m.index);
+      redBusHeaderAnchors.push(start);
+      rawAnchors.push(start);
+    }
+  }
+
+  for (const m of normalized.matchAll(
+    /(?:^|\n)\s*(?:ព័ត៌មានលម្អិត\s*\/\s*Trip\s*Details|ឈ្មោះអ្នកដំណើរ\s*\/\s*Passenger\s*Name)\s*:/gi
+  )) {
+    if (typeof m.index !== "number") continue;
+    const start = advanceNewline(normalized, m.index);
+    const prevRedBus = redBusHeaderAnchors.filter((pos) => pos < start).pop();
+    if (typeof prevRedBus === "number") {
+      const between = normalized.slice(prevRedBus, start);
+      const hasBodyFieldsBetween =
+        /(?:^|\n)\s*(?:[^\n]*\bPNR|[^\n]*\bPhone|លេខកូដកក់|លេខអតិថិជន)\s*:/i.test(between);
+      if (!hasBodyFieldsBetween) {
+        continue;
+      }
+    }
+    rawAnchors.push(start);
+  }
+
+  const anchors = Array.from(new Set(rawAnchors)).sort((a, b) => a - b);
+  if (anchors.length > 1) {
     const blocks: string[] = [];
     for (let i = 0; i < anchors.length; i++) {
-      const start = anchors[i].index ?? 0;
-      const end =
-        i + 1 < anchors.length ? (anchors[i + 1].index ?? normalized.length) : normalized.length;
+      const start = anchors[i];
+      const end = i + 1 < anchors.length ? anchors[i + 1] : normalized.length;
       const slice = normalized.slice(start, end).trim();
       if (slice) blocks.push(slice);
     }
@@ -249,7 +320,96 @@ function splitBookMeBusBlocks(input: string): string[] {
   return [normalized];
 }
 
+function isRedBusPhoneText(text: string): boolean {
+  return (
+    (/redBus/i.test(text) && (/\bPNR\s*:/i.test(text) || /លេខកូដកក់/i.test(text))) ||
+    (/\bPNR\s*:/i.test(text) && (/\bPhone\s*:/i.test(text) || /លេខអតិថិជន/i.test(text)))
+  );
+}
+
+function parseRedBusPhoneBlock(block: string): ParsedBookMeBusBooking | null {
+  const rawPnr =
+    block.match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:លេខកូដកក់|PNR)\s*:\s*([A-Za-z0-9-]+)/i)?.[1] ??
+    "";
+  const pnrDigits = rawPnr.replace(/^R-/i, "").trim();
+
+  const rawPhoneLine =
+    block.match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:លេខអតិថិជន|Phone)\s*:\s*([^\n]+)/i)?.[1] ?? "";
+  const cleanedPhone = rawPhoneLine.trim().replace(/[^\d+]/g, "");
+
+  const passengerName =
+    block
+      .match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:ឈ្មោះអ្នកដំណើរ|Passenger\s*Name)\s*:\s*([^\n]+)/i)?.[1]
+      ?.trim() ?? "";
+  const fromRaw =
+    block
+      .match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:ទីតាំងចេញដំណើរ|Source)\s*:\s*([^\n]+)/i)?.[1]
+      ?.trim() ?? "";
+  const toRaw =
+    block
+      .match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:ទិសដៅធ្វើដំណើរ|Destination)\s*:\s*([^\n]+)/i)?.[1]
+      ?.trim() ?? "";
+  const seatRaw =
+    block
+      .match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:លេខកៅអី|Seat\s*Numbers?)\s*:\s*([^\n]+)/i)?.[1]
+      ?.trim() ?? "";
+  const departureLine =
+    block
+      .match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:ថ្ងៃចេញដំណើរ|Departure)\s*:\s*([^\n]+)/i)?.[1]
+      ?.trim() ?? "";
+  const refNo =
+    block
+      .match(/(?:^|\n)\s*(?:[^\n\/]*\/\s*)?(?:លេខសំបុត្រ|Ref\.?\s*No\.?)\s*:\s*([A-Za-z0-9-]+)/i)?.[1]
+      ?.trim() ?? "";
+
+  if (!pnrDigits && !cleanedPhone) {
+    return null;
+  }
+
+  const fromId = resolveBookMeBusLocationId(fromRaw);
+  const toId = resolveBookMeBusLocationId(toRaw);
+  const { bookmebusDate, isoDate } = parseBookMeBusDate(departureLine);
+  const timePart = departureLine.match(/(\d{1,2}:\d{2}\s*(?:AM|PM))/i)?.[1] ?? "";
+  const departureTime = normalizeDepartureTime(timePart);
+  const seats = parseBookMeBusSeats(seatRaw);
+
+  const warnings: string[] = [];
+  if (!pnrDigits) {
+    warnings.push("Missing PNR reservation number");
+  }
+  if (!cleanedPhone) {
+    warnings.push("Missing client Phone number");
+  }
+
+  return {
+    rawText: block,
+    taskType: "edit_phone",
+    ticketId: pnrDigits,
+    passengerName,
+    refNo,
+    fromRaw,
+    toRaw,
+    fromId,
+    toId,
+    bookmebusDate,
+    isoDate,
+    departureTime,
+    seats,
+    byRaw: "redBus",
+    agencyId: null,
+    agencyName: "Redbus API",
+    description: [passengerName, refNo ? `Ref: ${refNo}` : ""].filter(Boolean).join(" • "),
+    phoneRaw: cleanedPhone,
+    normalizedPhone: cleanedPhone,
+    isForeignPhone: false,
+    warnings,
+  };
+}
+
 function parseSingleBookMeBusBlock(block: string): ParsedBookMeBusBooking | null {
+  if (isRedBusPhoneText(block)) {
+    return parseRedBusPhoneBlock(block);
+  }
   const lines = block
     .split("\n")
     .map((l) => l.trim())

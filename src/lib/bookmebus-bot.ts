@@ -745,14 +745,19 @@ export async function fetchLiveBookMeBusTransactions(deviceId?: string | null): 
 async function editReservationPhoneHttp(
   session: BookMeBusSessionData,
   obfuscatedId: string,
-  newPhone: string
-): Promise<{ ok: boolean; error?: string }> {
+  newPhone: string,
+  options: { dryRun?: boolean } = {}
+): Promise<{ ok: boolean; authExpired?: boolean; existingPhone?: string; error?: string }> {
   const editUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}/edit?cur_code=usd`;
   const editRes = await fetch(editUrl, {
     headers: { Cookie: cookieHeader(session.cookies) },
     redirect: "manual",
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(10000),
   });
+
+  if (isAuthRedirectOrDenied(editRes)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  }
 
   if (!editRes.ok) {
     return { ok: false, error: `Failed to load edit page (HTTP ${editRes.status}).` };
@@ -777,6 +782,11 @@ async function editReservationPhoneHttp(
     const m = formHtml.match(r);
     return m?.[1] ? decodeHtmlEntities(m[1]) : "";
   };
+
+  const existingPhone = getInputVal("contact_phone").trim();
+  if (options.dryRun) {
+    return { ok: true, existingPhone };
+  }
 
   const isPickupChecked =
     /name="is_request_pickup"[^>]*checked/i.test(formHtml) ||
@@ -815,14 +825,73 @@ async function editReservationPhoneHttp(
     },
     body: payload.toString(),
     redirect: "manual",
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(10000),
   });
+
+  if (isAuthRedirectOrDenied(updateRes)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired while saving." };
+  }
 
   if (updateRes.status >= 400) {
     return { ok: false, error: `Update phone failed (HTTP ${updateRes.status}).` };
   }
 
-  return { ok: true };
+  return { ok: true, existingPhone };
+}
+
+async function findReservationObfuscatedIdByPnrHttp(
+  session: BookMeBusSessionData,
+  pnrDigits: string
+): Promise<{ ok: boolean; obfuscatedId?: string; authExpired?: boolean; error?: string }> {
+  const candidates = [pnrDigits, `R-${pnrDigits}`];
+
+  for (const query of candidates) {
+    const searchUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
+      query
+    )}`;
+    const res = await fetch(searchUrl, {
+      headers: { Cookie: cookieHeader(session.cookies) },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (isAuthRedirectOrDenied(res)) {
+      return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+    }
+
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location") ?? "";
+      const locMatch = loc.match(/\/reservations\/([A-Za-z0-9_-]{6,})/i);
+      if (locMatch?.[1] && !/^(new|edit)$/i.test(locMatch[1])) {
+        return { ok: true, obfuscatedId: locMatch[1] };
+      }
+      continue;
+    }
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: `Failed to search reservation R-${pnrDigits} (HTTP ${res.status}).`,
+      };
+    }
+
+    const html = await res.text();
+    const rows = parseReservationsHtml(html);
+    const exactRow =
+      rows.find((r) => r.reservationNo === `R-${pnrDigits}` && r.obfuscatedId) ??
+      rows.find((r) => r.obfuscatedId);
+
+    if (exactRow?.obfuscatedId) {
+      return { ok: true, obfuscatedId: exactRow.obfuscatedId };
+    }
+
+    const hrefMatch = html.match(/href="[^"]*\/reservations\/([A-Za-z0-9_-]{8,})[^"]*"/i);
+    if (hrefMatch?.[1] && !/^(new|edit)$/i.test(hrefMatch[1])) {
+      return { ok: true, obfuscatedId: hrefMatch[1] };
+    }
+  }
+
+  return { ok: false, error: `Reservation R-${pnrDigits} was not found on BookMeBus.` };
 }
 
 export interface BookMeBusExecutionResult {
@@ -1498,8 +1567,219 @@ async function executeBookMeBusVisualPlaywright(
   }
 }
 
+async function executeBookMeBusPhoneEditViaHttp(
+  item: BookMeBusQueueItem,
+  dryRun: boolean,
+  startedAt: number,
+  deviceId?: string | null
+): Promise<BookMeBusExecutionResult> {
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
+  const pnrDigits = item.ticketId.replace(/^R-/i, "").trim();
+  const targetPhone = (item.normalizedPhone || item.phoneRaw).replace(/[^\d+]/g, "");
+  const reservationNumber = `R-${pnrDigits}`;
+
+  const auth = await ensureSession(deviceId);
+  if (!auth.ok) {
+    return {
+      status: "failed",
+      durationMs: Date.now() - startedAt,
+      reservationNumber,
+      message: auth.message,
+    };
+  }
+
+  let session = auth.session;
+
+  let lookup = await findReservationObfuscatedIdByPnrHttp(session, pnrDigits);
+  if (!lookup.ok && lookup.authExpired) {
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, deviceId);
+    if (!refreshed.ok) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        reservationNumber,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    lookup = await findReservationObfuscatedIdByPnrHttp(session, pnrDigits);
+  }
+
+  if (!lookup.ok || !lookup.obfuscatedId) {
+    return {
+      status: "failed",
+      durationMs: Date.now() - startedAt,
+      reservationNumber,
+      message: lookup.error || `Reservation ${reservationNumber} was not found.`,
+    };
+  }
+
+  const obfuscatedId = lookup.obfuscatedId;
+  const reservationUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}?cur_code=usd`;
+
+  let editResult = await editReservationPhoneHttp(session, obfuscatedId, targetPhone, {
+    dryRun,
+  });
+  if (!editResult.ok && editResult.authExpired) {
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, deviceId);
+    if (!refreshed.ok) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        reservationNumber,
+        reservationUrl,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    editResult = await editReservationPhoneHttp(session, obfuscatedId, targetPhone, {
+      dryRun,
+    });
+  }
+
+  const durationMs = Date.now() - startedAt;
+  if (!editResult.ok) {
+    return {
+      status: "failed",
+      durationMs,
+      reservationNumber,
+      reservationUrl,
+      message: editResult.error || `Failed to update ${reservationNumber} phone.`,
+    };
+  }
+
+  if (dryRun) {
+    return {
+      status: "dry_run_ok",
+      durationMs,
+      reservationNumber,
+      reservationUrl,
+      message: `Dry run OK in ${(durationMs / 1000).toFixed(2)}s: found ${reservationNumber} (current phone: ${
+        editResult.existingPhone || "empty"
+      }) → will update to ${targetPhone}.`,
+    };
+  }
+
+  return {
+    status: "booked",
+    durationMs,
+    reservationNumber,
+    reservationUrl,
+    message: `Updated ${reservationNumber} phone to ${targetPhone} in ${(
+      durationMs / 1000
+    ).toFixed(2)}s (redBus).`,
+  };
+}
+
+async function executeBookMeBusPhoneEditVisualPlaywright(
+  item: BookMeBusQueueItem,
+  dryRun: boolean,
+  startedAt: number,
+  deviceId?: string | null
+): Promise<BookMeBusExecutionResult> {
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
+  const pnrDigits = item.ticketId.replace(/^R-/i, "").trim();
+  const targetPhone = (item.normalizedPhone || item.phoneRaw).replace(/[^\d+]/g, "");
+  const reservationNumber = `R-${pnrDigits}`;
+
+  try {
+    const page = await getWarmVisualPage(scopeKey);
+    const searchUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
+      pnrDigits
+    )}`;
+    await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
+
+    if (page.url().includes("/sessions/new")) {
+      const creds = await readStoredBookMeBusCredentials(deviceId);
+      if (!creds) {
+        return {
+          status: "failed",
+          durationMs: Date.now() - startedAt,
+          reservationNumber,
+          message: "Not logged into BookMeBus. Click 'Login / Connect BookMeBus' first.",
+        };
+      }
+      await page.locator("#service_session_username").fill(creds.username);
+      await page.locator("#service_session_password").fill(creds.password);
+      await page.locator('input[type="submit"][value="Login"]').click();
+      await page.waitForURL((u) => !u.pathname.includes("/sessions/new"), { timeout: 15000 });
+      await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: 20000 });
+    }
+
+    const rowLink = page
+      .locator(`a[href*="/reservations/"]:has-text("${pnrDigits}")`)
+      .first()
+      .or(page.locator('tbody a[href*="/reservations/"]').first());
+    const href = await rowLink.getAttribute("href").catch(() => null);
+    const idMatch = href?.match(/\/reservations\/([A-Za-z0-9_-]{6,})/i);
+    if (!idMatch?.[1]) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        reservationNumber,
+        message: `Reservation ${reservationNumber} was not found on BookMeBus.`,
+      };
+    }
+
+    const obfuscatedId = idMatch[1];
+    const reservationUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}?cur_code=usd`;
+    await page.goto(
+      `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}/edit?cur_code=usd`,
+      { waitUntil: "domcontentloaded", timeout: 15000 }
+    );
+
+    const phoneInput = page.locator('form[name="save-edit-reservation"] input[name="contact_phone"]');
+    await phoneInput.waitFor({ state: "visible", timeout: 10000 });
+    const existingPhone = (await phoneInput.inputValue().catch(() => "")).trim();
+
+    if (dryRun) {
+      const durationMs = Date.now() - startedAt;
+      return {
+        status: "dry_run_ok",
+        durationMs,
+        reservationNumber,
+        reservationUrl,
+        message: `Dry run OK in ${(durationMs / 1000).toFixed(2)}s: found ${reservationNumber} (current phone: ${
+          existingPhone || "empty"
+        }) → will update to ${targetPhone}.`,
+      };
+    }
+
+    await phoneInput.fill(targetPhone);
+    await Promise.all([
+      page.waitForURL((u) => !u.pathname.includes("/edit"), { timeout: 15000 }).catch(() => null),
+      page
+        .locator('form[name="save-edit-reservation"] button[type="submit"], form[name="save-edit-reservation"] input[type="submit"]')
+        .first()
+        .click(),
+    ]);
+
+    const durationMs = Date.now() - startedAt;
+    return {
+      status: "booked",
+      durationMs,
+      reservationNumber,
+      reservationUrl,
+      message: `Updated ${reservationNumber} phone to ${targetPhone} in ${(
+        durationMs / 1000
+      ).toFixed(2)}s (redBus).`,
+    };
+  } catch (error) {
+    return {
+      status: "failed",
+      durationMs: Date.now() - startedAt,
+      reservationNumber,
+      message:
+        error instanceof Error ? `BookMeBus error: ${error.message}` : "BookMeBus edit error.",
+    };
+  }
+}
+
 /**
- * Executes a BookMeBus Agency Hold booking (and foreign-phone edit if non-Cambodian number).
+ * Executes a BookMeBus Agency Hold booking (and foreign-phone edit if non-Cambodian number)
+ * or updates client phone on an existing reservation by PNR (redBus).
  */
 export async function executeBookMeBusBooking(
   item: BookMeBusQueueItem,
@@ -1507,6 +1787,31 @@ export async function executeBookMeBusBooking(
   deviceId?: string | null
 ): Promise<BookMeBusExecutionResult> {
   const startedAt = Date.now();
+  const dryRun = Boolean(options.dryRun);
+  const headless = options.headless ?? true;
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
+
+  if (item.taskType === "edit_phone") {
+    const pnrDigits = item.ticketId.replace(/^R-/i, "").trim();
+    const targetPhone = (item.normalizedPhone || item.phoneRaw).replace(/[^\d+]/g, "");
+    if (!pnrDigits || !targetPhone) {
+      return {
+        status: "failed",
+        durationMs: Date.now() - startedAt,
+        message: "Missing required PNR reservation number or client Phone number.",
+      };
+    }
+
+    if (headless) {
+      return runExclusive(scopeKey, () =>
+        executeBookMeBusPhoneEditViaHttp(item, dryRun, startedAt, deviceId)
+      );
+    }
+
+    return runExclusive(scopeKey, () =>
+      executeBookMeBusPhoneEditVisualPlaywright(item, dryRun, startedAt, deviceId)
+    );
+  }
 
   if (
     item.fromId === null ||
@@ -1522,10 +1827,6 @@ export async function executeBookMeBusBooking(
       message: "Missing required Route, Date, Time, Seat(s), or Agency.",
     };
   }
-
-  const dryRun = Boolean(options.dryRun);
-  const headless = options.headless ?? true;
-  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
 
   if (headless) {
     return runExclusive(scopeKey, () => executeBookMeBusViaHttp(item, dryRun, startedAt, deviceId));

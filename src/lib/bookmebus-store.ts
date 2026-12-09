@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import {
+  BOOKMEBUS_BASE_URL,
   getBookMeBusAgencyName,
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
@@ -41,6 +42,9 @@ function withLock<T>(fn: () => Promise<T>): Promise<T> {
 function buildBookMeBusWarnings(
   item: Pick<
     BookMeBusQueueItem,
+    | "taskType"
+    | "ticketId"
+    | "phoneRaw"
     | "fromId"
     | "fromRaw"
     | "toId"
@@ -52,6 +56,17 @@ function buildBookMeBusWarnings(
     | "byRaw"
   >
 ): string[] {
+  if (item.taskType === "edit_phone") {
+    const warnings: string[] = [];
+    if (!item.ticketId.trim()) {
+      warnings.push("Missing PNR reservation number");
+    }
+    if (!item.phoneRaw.trim()) {
+      warnings.push("Missing client Phone number");
+    }
+    return warnings;
+  }
+
   const warnings: string[] = [];
   if (item.fromId === null) {
     warnings.push(item.fromRaw ? `Unrecognized origin: "${item.fromRaw}"` : "Missing origin city");
@@ -129,22 +144,42 @@ export async function getBookMeBusBookingById(id: string): Promise<BookMeBusQueu
   });
 }
 
+function buildBookMeBusTargetUrl(parsed: {
+  taskType?: BookMeBusQueueItem["taskType"];
+  ticketId: string;
+  bookmebusDate: string;
+  fromId: number | null;
+  toId: number | null;
+}): string {
+  if (parsed.taskType === "edit_phone") {
+    const pnrDigits = parsed.ticketId.replace(/^R-/i, "").trim();
+    if (pnrDigits) {
+      return `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
+        pnrDigits
+      )}`;
+    }
+    return `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd`;
+  }
+  return buildBookMeBusSellTicketsUrl(parsed.bookmebusDate, parsed.fromId, parsed.toId);
+}
+
 export async function addBookMeBusBookings(
   parsedList: ParsedBookMeBusBooking[]
 ): Promise<BookMeBusQueueItem[]> {
   const now = new Date().toISOString();
-  const added: BookMeBusQueueItem[] = parsedList.map((parsed) => ({
-    ...parsed,
-    id: crypto.randomUUID(),
-    status: "queued",
-    createdAt: now,
-    updatedAt: now,
-    targetUrl: buildBookMeBusSellTicketsUrl(
-      parsed.bookmebusDate,
-      parsed.fromId,
-      parsed.toId
-    ),
-  }));
+  const added: BookMeBusQueueItem[] = parsedList.map((parsed) => {
+    const pnrDigits = parsed.ticketId.replace(/^R-/i, "").trim();
+    return {
+      ...parsed,
+      id: crypto.randomUUID(),
+      status: "queued",
+      createdAt: now,
+      updatedAt: now,
+      reservationNumber:
+        parsed.taskType === "edit_phone" && pnrDigits ? `R-${pnrDigits}` : undefined,
+      targetUrl: buildBookMeBusTargetUrl(parsed),
+    };
+  });
 
   if (isDatabaseConfigured()) {
     const sql = getSql()!;
@@ -172,6 +207,7 @@ export async function addBookMeBusBookings(
 export type BookMeBusPatch = Partial<
   Pick<
     BookMeBusQueueItem,
+    | "ticketId"
     | "fromId"
     | "toId"
     | "bookmebusDate"
@@ -194,6 +230,7 @@ function applyBookMeBusPatch(
   patch: BookMeBusPatch
 ): BookMeBusQueueItem {
   const hasFieldEdit =
+    patch.ticketId !== undefined ||
     patch.fromId !== undefined ||
     patch.toId !== undefined ||
     patch.bookmebusDate !== undefined ||
@@ -203,6 +240,11 @@ function applyBookMeBusPatch(
     patch.description !== undefined ||
     patch.phoneRaw !== undefined;
 
+  const isPhoneEdit = current.taskType === "edit_phone";
+  const ticketId =
+    patch.ticketId !== undefined
+      ? patch.ticketId.replace(/^R-/i, "").trim()
+      : current.ticketId;
   const fromId = patch.fromId !== undefined ? patch.fromId : current.fromId;
   const toId = patch.toId !== undefined ? patch.toId : current.toId;
   const fromRaw = patch.fromId !== undefined ? getBookMeBusLocationName(fromId) : current.fromRaw;
@@ -221,10 +263,12 @@ function applyBookMeBusPatch(
     patch.description !== undefined ? patch.description.trim() : current.description;
   const phoneRaw = patch.phoneRaw !== undefined ? patch.phoneRaw.trim() : current.phoneRaw;
   const phoneInfo = classifyPhone(phoneRaw);
+  const directEditPhone = phoneRaw.replace(/[^\d+]/g, "");
 
   return {
     ...current,
     ...patch,
+    ticketId,
     fromId,
     toId,
     fromRaw,
@@ -237,11 +281,23 @@ function applyBookMeBusPatch(
     agencyName,
     description,
     phoneRaw,
-    normalizedPhone: phoneInfo.originalFormatted,
-    isForeignPhone: phoneRaw ? phoneInfo.isForeign : false,
-    targetUrl: buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId),
+    normalizedPhone: isPhoneEdit ? directEditPhone : phoneInfo.originalFormatted,
+    isForeignPhone: isPhoneEdit ? false : phoneRaw ? phoneInfo.isForeign : false,
+    reservationNumber:
+      patch.reservationNumber ??
+      (isPhoneEdit && ticketId ? `R-${ticketId}` : current.reservationNumber),
+    targetUrl: buildBookMeBusTargetUrl({
+      taskType: current.taskType,
+      ticketId,
+      bookmebusDate,
+      fromId,
+      toId,
+    }),
     warnings: hasFieldEdit
       ? buildBookMeBusWarnings({
+          taskType: current.taskType,
+          ticketId,
+          phoneRaw: isPhoneEdit ? directEditPhone : phoneRaw,
           fromId,
           fromRaw,
           toId,

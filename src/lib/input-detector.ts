@@ -4,7 +4,8 @@ export type DetectedPortal = "kimseng" | "bookmebus";
 export type DetectedFormat =
   | "kimseng_telegram"
   | "kimseng_reservation"
-  | "bookmebus_ticket";
+  | "bookmebus_ticket"
+  | "bookmebus_redbus_phone";
 
 export interface DetectedInputChunk {
   portal: DetectedPortal;
@@ -43,6 +44,34 @@ function splitUnifiedInputBlocks(rawText: string): string[] {
     if (typeof m.index === "number") {
       rawAnchors.push(advancePastLeadingNewline(normalized, m.index));
     }
+  }
+
+  const redBusHeaderAnchors: number[] = [];
+  for (const m of normalized.matchAll(
+    /(?:^|\n)\s*✅?\s*(?:សំបុត្រថ្មី\s*redBus|New\s+Ticket\s+Booked\s+on\s+redBus)/gi
+  )) {
+    if (typeof m.index === "number") {
+      const start = advancePastLeadingNewline(normalized, m.index);
+      redBusHeaderAnchors.push(start);
+      rawAnchors.push(start);
+    }
+  }
+
+  for (const m of normalized.matchAll(
+    /(?:^|\n)\s*(?:ព័ត៌មានលម្អិត\s*\/\s*Trip\s*Details|ឈ្មោះអ្នកដំណើរ\s*\/\s*Passenger\s*Name)\s*:/gi
+  )) {
+    if (typeof m.index !== "number") continue;
+    const start = advancePastLeadingNewline(normalized, m.index);
+    const prevRedBus = redBusHeaderAnchors.filter((pos) => pos < start).pop();
+    if (typeof prevRedBus === "number") {
+      const between = normalized.slice(prevRedBus, start);
+      const hasBodyFieldsBetween =
+        /(?:^|\n)\s*(?:[^\n]*\bPNR|[^\n]*\bPhone|លេខកូដកក់|លេខអតិថិជន)\s*:/i.test(between);
+      if (!hasBodyFieldsBetween) {
+        continue;
+      }
+    }
+    rawAnchors.push(start);
   }
 
   const txAnchors: number[] = [];
@@ -108,6 +137,19 @@ function splitUnifiedInputBlocks(rawText: string): string[] {
 }
 
 function classifySingleChunk(chunk: string): DetectedInputChunk | null {
+  const isRedBusPhone =
+    (/redBus/i.test(chunk) && (/\bPNR\s*:/i.test(chunk) || /លេខកូដកក់/i.test(chunk))) ||
+    (/\bPNR\s*:/i.test(chunk) && (/\bPhone\s*:/i.test(chunk) || /លេខអតិថិជន/i.test(chunk)));
+
+  if (isRedBusPhone) {
+    return {
+      portal: "bookmebus",
+      format: "bookmebus_redbus_phone",
+      agencyHint: "redBus Phone Update",
+      text: chunk,
+    };
+  }
+
   const isBookMeBus =
     /(?:^|\n)\s*Ticket ID\s*:/i.test(chunk) ||
     /(?:^|\n)\s*Transaction ID\s*:/i.test(chunk) ||

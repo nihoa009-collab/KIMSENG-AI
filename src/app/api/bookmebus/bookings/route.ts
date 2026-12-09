@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
       return Response.json(
         {
           error:
-            "Could not detect Ticket ID, Direction, Departure, Time, or Seat Number from the pasted text.",
+            "Could not detect BookMeBus Ticket fields (Ticket ID / Direction / Departure / Seat Number) or redBus fields (PNR / Phone) from the pasted text.",
         },
         { status: 400 }
       );

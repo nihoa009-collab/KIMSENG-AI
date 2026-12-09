@@ -157,6 +157,18 @@ export function UnifiedDashboard({
       };
     }
 
+    const redBusCount = bookmebusChunks.filter(
+      (c) => c.format === "bookmebus_redbus_phone"
+    ).length;
+    if (redBusCount === bookmebusChunks.length) {
+      const countSuffix = redBusCount > 1 ? ` ×${redBusCount}` : "";
+      return {
+        text: `→ BookMeBus (redBus Phone Update)${countSuffix}`,
+        className:
+          "border-cyan-200 bg-cyan-50 text-cyan-800 dark:border-cyan-900 dark:bg-cyan-950/60 dark:text-cyan-200",
+      };
+    }
+
     const hints = Array.from(
       new Set(bookmebusChunks.map((c) => c.agencyHint).filter((v): v is string => Boolean(v)))
     );
@@ -291,6 +303,9 @@ export function UnifiedDashboard({
           );
         }
         const b = entry.item;
+        if (b.taskType === "edit_phone") {
+          return Boolean(b.ticketId.trim()) && Boolean(b.phoneRaw.trim());
+        }
         return (
           b.fromId !== null &&
           b.toId !== null &&
@@ -373,10 +388,15 @@ export function UnifiedDashboard({
   const executeSingleBookMeBus = useCallback(
     async (
       id: string,
-      options: { manageTab?: boolean; deferRefresh?: boolean } = {}
+      options: {
+        manageTab?: boolean;
+        deferRefresh?: boolean;
+        taskType?: BookMeBusQueueItem["taskType"];
+      } = {}
     ): Promise<BookMeBusQueueItem["status"] | null> => {
       const manageTab = options.manageTab ?? true;
       const deferRefresh = options.deferRefresh ?? false;
+      const isPhoneEdit = options.taskType === "edit_phone";
       setActiveKey(`bookmebus:${id}`);
       setBannerError(null);
       setBannerInfo(null);
@@ -387,8 +407,12 @@ export function UnifiedDashboard({
                 ...b,
                 status: "processing",
                 statusMessage: dryRun
-                  ? "Checking BookMeBus schedule, agency & seat availability..."
-                  : "Holding seat(s) on kimsengexpress.bookmebus.com...",
+                  ? b.taskType === "edit_phone" || isPhoneEdit
+                    ? "Looking up reservation PNR and checking phone..."
+                    : "Checking BookMeBus schedule, agency & seat availability..."
+                  : b.taskType === "edit_phone" || isPhoneEdit
+                    ? "Updating client phone on kimsengexpress.bookmebus.com..."
+                    : "Holding seat(s) on kimsengexpress.bookmebus.com...",
               }
             : b
         )
@@ -407,7 +431,12 @@ export function UnifiedDashboard({
         if (data.booking) {
           setBmbBookings((prev) => prev.map((b) => (b.id === id ? data.booking! : b)));
           if (data.booking.status === "booked") {
-            setBannerInfo(data.booking.statusMessage ?? "Held ticket on BookMeBus!");
+            setBannerInfo(
+              data.booking.statusMessage ??
+                (data.booking.taskType === "edit_phone"
+                  ? "Updated reservation phone on BookMeBus!"
+                  : "Held ticket on BookMeBus!")
+            );
             if (manageTab) setRightPanelTab("bookmebus_live");
             if (!deferRefresh) void refreshBmbTransactions(true);
           } else {
@@ -415,7 +444,12 @@ export function UnifiedDashboard({
             if (data.booking.status === "dry_run_ok") {
               setBannerInfo(data.booking.statusMessage ?? "BookMeBus dry run passed.");
             } else {
-              setBannerError(data.booking.statusMessage ?? "BookMeBus hold did not complete.");
+              setBannerError(
+                data.booking.statusMessage ??
+                  (data.booking.taskType === "edit_phone"
+                    ? "BookMeBus phone update did not complete."
+                    : "BookMeBus hold did not complete.")
+              );
             }
           }
           return data.booking.status;
@@ -447,7 +481,7 @@ export function UnifiedDashboard({
     const { kimsengChunks, bookmebusChunks } = detectInputSummary(rawText);
     if (kimsengChunks.length === 0 && bookmebusChunks.length === 0) {
       setBannerError(
-        "Could not detect booking format. Paste a Telegram booking, BookMeBus Reservation Detail, or Kimseng 12go/SIMA ticket."
+        "Could not detect booking format. Paste a Telegram booking, BookMeBus Reservation Detail, 12go/SIMA Ticket, or redBus Phone Update."
       );
       return;
     }
@@ -559,6 +593,7 @@ export function UnifiedDashboard({
             const st = await executeSingleBookMeBus(item.id, {
               manageTab: false,
               deferRefresh: true,
+              taskType: item.taskType,
             });
             if (st === "booked") sawBmbHeld = true;
             else sawQueueVisibleOutcome = true;
@@ -648,6 +683,7 @@ export function UnifiedDashboard({
   const handleSaveBookMeBusEdit = async (
     id: string,
     patch: {
+      ticketId?: string;
       fromId: number | null;
       toId: number | null;
       bookmebusDate: string;
@@ -1010,7 +1046,7 @@ export function UnifiedDashboard({
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white dark:bg-blue-600">
                 KS
               </span>
-              <h1 className="text-base font-bold tracking-tight sm:text-lg">KS BOT</h1>
+              <h1 className="text-base font-bold tracking-tight sm:text-lg">KS AI</h1>
               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                 Auto-Detect Booking Workspace
               </span>
@@ -1198,8 +1234,8 @@ export function UnifiedDashboard({
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Paste any booking text (Telegram, Reservation Detail, or 12go/SIMA Ticket).
-                Automatically routes to Kimseng Express or BookMeBus.
+                Paste any booking text (Telegram, Reservation Detail, 12go/SIMA Ticket, or redBus
+                Phone Update). Automatically routes to Kimseng Express or BookMeBus.
               </p>
 
               <textarea
@@ -1207,7 +1243,7 @@ export function UnifiedDashboard({
                 onChange={(e) => setRawText(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
                 rows={16}
-                placeholder="Paste Telegram booking, BookMeBus Reservation No..., or Kimseng 12go/SIMA Ticket text here..."
+                placeholder="Paste Telegram booking, Reservation No..., 12go/SIMA Ticket, or redBus booking text here..."
                 className="mt-3 w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-600"
               />
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
