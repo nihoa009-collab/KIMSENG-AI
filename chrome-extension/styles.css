@@ -389,3 +389,270 @@
     line-height: 1.45 !important;
   }
 }
+
+/* Description Khmer familiar words overlay */
+#ks-desc-overlay {
+  position: fixed;
+  z-index: 2147483646;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #38bdf8;
+  border-radius: 10px;
+  box-shadow: 0 14px 36px rgba(2, 6, 23, 0.55);
+  box-sizing: border-box;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Khmer OS Battambang", "Noto Sans Khmer", Arial, sans-serif;
+}
+
+.ks-desc-pinned-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ks-desc-pinned-chip {
+  border: 1px solid #0284c7;
+  background: #0c4a6e;
+  color: #f8fafc;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-family: "Khmer OS Battambang", "Noto Sans Khmer", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.ks-desc-pinned-chip:hover {
+  background: #0284c7;
+  border-color: #38bdf8;
+}
+
+.ks-desc-row2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ks-desc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ks-desc-header-compact {
+  justify-content: flex-end;
+}
+
+.ks-desc-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ks-desc-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #0284c7;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ks-desc-status {
+  font-size: 11px;
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ks-desc-header-actions {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ks-desc-btn {
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ks-desc-btn:hover:not(:disabled) {
+  background: #334155;
+  border-color: #475569;
+}
+
+.ks-desc-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ks-desc-btn-primary {
+  background: #0284c7;
+  border-color: #0ea5e9;
+  color: #ffffff;
+}
+
+.ks-desc-btn-primary:hover:not(:disabled) {
+  background: #0369a1;
+}
+
+.ks-desc-close {
+  border: 1px solid #334155;
+  background: transparent;
+  color: #94a3b8;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 14px;
+  line-height: 1.1;
+  cursor: pointer;
+}
+
+.ks-desc-close:hover {
+  background: #1e293b;
+  color: #ffffff;
+}
+
+.ks-desc-route-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ks-desc-route-tab {
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ks-desc-route-tab:hover {
+  background: #334155;
+  color: #ffffff;
+}
+
+.ks-desc-route-tab-active {
+  background: #0284c7;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.ks-desc-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+}
+
+.ks-desc-input {
+  flex: 1 1 180px;
+  min-width: 140px;
+  border: 1px solid #475569;
+  background: #0f172a;
+  color: #f8fafc;
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-family: "Khmer OS Battambang", "Noto Sans Khmer", Arial, sans-serif;
+}
+
+.ks-desc-input-kw {
+  flex: 1 1 130px;
+}
+
+.ks-desc-chips {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+}
+
+.ks-desc-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #334155;
+  background: #1e293b;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.ks-desc-chip:hover {
+  border-color: #38bdf8;
+  background: #0c4a6e;
+}
+
+.ks-desc-chip-active {
+  border-color: #38bdf8;
+  background: #0369a1;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.5);
+}
+
+.ks-desc-chip-btn {
+  border: 0;
+  background: transparent;
+  color: #f8fafc;
+  padding: 5px 10px;
+  font-family: "Khmer OS Battambang", "Noto Sans Khmer", Arial, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ks-desc-chip-del {
+  border: 0;
+  border-left: 1px solid #334155;
+  background: transparent;
+  color: #94a3b8;
+  padding: 5px 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ks-desc-chip-del:hover {
+  background: #7f1d1d;
+  color: #fecaca;
+}
+
+.ks-desc-empty {
+  font-size: 12px;
+  color: #94a3b8;
+  padding: 4px 2px;
+}
+
+.ks-desc-footer {
+  font-size: 10px;
+  color: #94a3b8;
+}

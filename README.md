@@ -75,13 +75,15 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ### 5. Live Activity, Persistent History & Multi-Staff Team Storage
 - **Kimseng Live**, **BookMeBus Live**, and merged **Booking Queue** tabs.
+- **Direct Portal Departure Links:** Every row across **Kimseng Live**, **BookMeBus Live**, and **Booking Queue** cards (confirmed, held, cancelled, conflict, failed, or queued) includes clickable departure times and **Open on Kimseng ↗** / **Open on BookMeBus ↗** links (plus **Open Reservation ↗** when available) to inspect that route and departure date directly.
 - Persistent **Clear History** / **Restore All** backed by **Neon Postgres** when `DATABASE_URL`/`POSTGRES_URL` is configured (with automatic hourly pruning to stay within the 500 MB free tier; see [`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)), or local JSON stores in `data/` when running without Postgres.
 - **Per-Device Session Isolation (`src/lib/device-session.ts`):** Each staff browser gets an `HttpOnly` `ks_device_id` cookie isolating its own Kimseng Express and BookMeBus login sessions in `ks_app_state`.
 
-### 6. 80mm Driver Ticket Print (`chrome-extension/` v1.1.5)
+### 6. 80mm Driver Ticket Print & Khmer Description Helper (`chrome-extension/` v1.2.6)
 - **Chrome / Edge Extension (`chrome-extension/`):**
-  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `run_at: document_start`).
+  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `v1.2.6`).
   - **Self-Serve Team Installer on Vercel (`Print Extension` header button → `/api/extension/download`):** Teammates can click **Save Extension Folder (No Unzip)** (uses Chrome/Edge's File System Access API to write the `KS-Driver-Print-Extension` folder directly with zero extraction) or **Download ZIP**, then **Load unpacked** in `chrome://extensions`.
+  - **Live Khmer Wait Words Description Autocomplete (`description-autocomplete.js`):** Focusing or typing in BookMeBus's **Description** box (`sell_tickets` / `reservations`) opens a floating overlay directly below it with route-categorized Khmer pickup phrases (`SR » PP`, `PP » MK`, `KP » PP`, `Driver Notes`), pinned quick tags (`មកដល់`, `តេរួច`, `យកលុយ`, `Pickup`, `Code:`, `Onederz`), `Tab`/click insertion, and custom phrase saving (`+ Add Word`, `+ Save Box`) persisted in `localStorage` under `ks_desc_phrases_v1`.
   - **Single-click** BookMeBus's original **Print** button → prints the unmodified BookMeBus receipt normally.
   - **Double-click** BookMeBus's original **Print** button → opens the **80mm Driver Print** customization modal before Chrome's native print dialog.
   - Default font size **`16px`** (switchable to `20px` or `24px`, persisted per browser in `localStorage` under `ks_driver_print_font_size_v2`).
@@ -119,7 +121,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
   - `src/components/extension-download-modal.tsx` — Team installer modal (`Save Extension Folder` via `showDirectoryPicker` + ZIP fallback)
   - `src/components/transaction-list.tsx` & `src/components/bookmebus-transaction-list.tsx` — Live portal transaction lists
-  - `chrome-extension/` (`manifest.json` v1.1.5, `driver-print.js`, `styles.css`, `README.md`) — BookMeBus Chrome/Edge extension for 80mm Driver Print
+  - `chrome-extension/` (`manifest.json` v1.2.6, `driver-print.js`, `description-autocomplete.js`, `styles.css`, `README.md`) — BookMeBus 80mm Driver Print + Khmer Wait Words Description autocomplete extension
 
 ---
 
@@ -144,13 +146,15 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ---
 
-## Current Session Status (2026-12-08)
+## Current Session Status (2026-12-09)
 
 - **Deployment & Persistence:** Deployed on **Vercel (`sin1`)** with **Neon Postgres** (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state` + hourly auto-prune) and per-browser session isolation via `ks_device_id` ([`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)).
-- **80mm Driver Ticket Printing (Implemented):**
-  - Handled by the standalone Chrome/Edge extension (`chrome-extension/` `v1.1.5`) and distributed via the **Print Extension** button in the KS BOT header (`/api/extension/download` folder-save + ZIP fallback); redundant in-app `Print 80mm` buttons were removed from the BookMeBus Live table.
+- **80mm Driver Ticket Printing & Khmer Description Autocomplete (`chrome-extension/` v1.2.6):**
+  - Distributed via the **Print Extension** button in the KS BOT header (`/api/extension/download` folder-save + ZIP fallback); redundant in-app `Print 80mm` buttons were removed from the BookMeBus Live table.
+  - Added `description-autocomplete.js` (`v1.2.6`) for a live **Khmer Wait Words** autocomplete overlay below BookMeBus's **Description** box (route-categorized phrases, pinned quick tags, `Tab`/click insertion, `+ Add Word` / `+ Save Box`).
+  - Added direct **Open on Kimseng ↗** / **Open on BookMeBus ↗** links and clickable departure times across all live transactions and queue cards.
   - Configured **double-click** on BookMeBus's original Print button to open customization (single-click prints unmodified), **`16px` default** font size, bold Driver Phone + Khmer Wait Location placement **directly above `Thank you!`**, **zero top margin above the logo**, and **QR code removal** to save 80mm thermal paper.
-  - All 80mm driver print preferences (`ks_driver_print_font_size_v2`, `ks_driver_print_presets_v1`) are stored client-side in browser `localStorage`, so **no Neon Postgres schema or data migration is required** for this update.
+  - All extension and autocomplete preferences (`ks_desc_phrases_v1`, `ks_driver_print_presets_v1`, `ks_driver_print_font_size_v2`) are stored client-side in browser `localStorage`, so **no Neon Postgres schema or data migration is required**.
 - **BookMeBus Departure List / Seat-Grid Investigation:** Completed (`2026-12-05`) — exact UI path and `/admin/seat_layouts.json?...&trip_check_in=1` API schema verified against live data.
 - **Kimseng Live Improvements:** Root-caused (`limit=30` seat-row cap and banner/refresh ordering); ready to implement when requested.
 - **Khmer `SLY` Support ([`TODO.md`](./TODO.md)):** Still deferred pending confirmation of target portal(s), auto-seat selection, and agency/description/note rules.

@@ -1,6 +1,7 @@
-# KS Express — 80mm Driver Ticket Print (Chrome / Edge Extension)
+# KS Express — 80mm Driver Ticket Print & Khmer Description Helper (Chrome / Edge Extension)
 
-Adds a large, bold **Driver Phone + Khmer Wait Location** box directly above **`Thank you!`** whenever you print a passenger ticket on `https://kimsengexpress.bookmebus.com/`, with zero top margin above the logo and the QR code removed to save paper.
+1. **Live Khmer Wait Words Overlay below `Description`:** When focusing or typing in BookMeBus's **Description** box (`sell_tickets` / `reservations`), a floating overlay appears directly below it. Type any Khmer keyword (e.g. `ស្ទឹង`, `តេឡា`, `ចោមចៅ`, `ផ្សារ`, `ខល`) and click a chip or press `Tab` to insert the full Khmer waiting phrase. You can also save custom phrases and keywords anytime with `+ Add Word` or `+ Save Box`.
+2. **80mm Driver Print Modal:** Adds a large, bold **Driver Phone + Khmer Wait Location** box directly above **`Thank you!`** whenever you print a passenger ticket on `https://kimsengexpress.bookmebus.com/`, with zero top margin above the logo and the QR code removed to save paper.
 
 ## Install in Chrome or Edge (3 Steps)
 
