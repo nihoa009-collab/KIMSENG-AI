@@ -79,9 +79,10 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - Persistent **Clear History** / **Restore All** backed by **Neon Postgres** when `DATABASE_URL`/`POSTGRES_URL` is configured (with automatic hourly pruning to stay within the 500 MB free tier; see [`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)), or local JSON stores in `data/` when running without Postgres.
 - **Per-Device Session Isolation (`src/lib/device-session.ts`):** Each staff browser gets an `HttpOnly` `ks_device_id` cookie isolating its own Kimseng Express and BookMeBus login sessions in `ks_app_state`.
 
-### 6. 80mm Driver Ticket Print & Khmer Description Helper (`chrome-extension/` v1.2.8)
+### 6. 80mm Driver Ticket Print & Khmer Description Helper (`chrome-extension/` v1.2.9)
 - **Chrome / Edge Extension (`chrome-extension/`):**
-  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `v1.2.8`).
+  - Runs 100% locally in Chrome/Edge on `https://kimsengexpress.bookmebus.com/*` (`manifest_version: 3`, `v1.2.9`).
+  - **Chrome Web Store Packaging (`npm run build:cws`):** Runs [`scripts/build-cws-package.mjs`](./scripts/build-cws-package.mjs) to generate `chrome-extension/icon{16,48,128}.png`, store artwork (`icon-128x128.png`, `screenshot-1280x800.jpg`, `promo-tile-440x280.jpg`), and a root-level CWS upload archive in `chrome-store-assets/`, paired with the public Privacy Policy route at `/privacy`.
   - **Self-Serve Team Installer on Vercel (`Print Extension` header button → `/api/extension/download`):** Teammates can click **Save Extension Folder (No Unzip)** (uses Chrome/Edge's File System Access API to write the `KS-Driver-Print-Extension` folder directly with zero extraction) or **Download ZIP**, then **Load unpacked** in `chrome://extensions`.
   - **Live Khmer Wait Words Description Autocomplete (`description-autocomplete.js`):** Focusing or typing in BookMeBus's **Description** box (`sell_tickets` / `reservations`) opens a floating overlay directly below it with route-categorized Khmer pickup phrases (`SR » PP`, `PP » MK`, `KP » PP`, `Driver Notes`), 14 pinned quick tags (`មកដល់`, `តេរួច`, `យកលុយ`, `Pickup`, `Code:`, `Onederz`, `តេអត់ចូល`, `លេខជាប់រវល់`, `តេចុចបិទ`, `ទៅមុន`, `យឺតម៉ោង`, `កក់ខុសទិសដៅ`, `កក់ខុសម៉ោង`, `យក`), `Tab`/click insertion, and custom phrase saving (`+ Add Word`, `+ Save Box`) persisted in `localStorage` under `ks_desc_phrases_v1`.
   - **Single-click** BookMeBus's original **Print** button → prints the unmodified BookMeBus receipt normally.

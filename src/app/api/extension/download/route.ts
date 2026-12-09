@@ -8,6 +8,9 @@ const EXTENSION_FILES = [
   "driver-print.js",
   "description-autocomplete.js",
   "styles.css",
+  "icon16.png",
+  "icon48.png",
+  "icon128.png",
   "README.md",
 ] as const;
 
@@ -110,14 +113,20 @@ function buildZipBuffer(entries: Array<{ name: string; data: Buffer }>): Buffer 
 
 async function readExtensionBundle() {
   const baseDir = path.join(process.cwd(), "chrome-extension");
-  const files = await Promise.all(
+  const rawFiles = await Promise.all(
     EXTENSION_FILES.map(async (name) => {
-      const content = await fs.readFile(path.join(baseDir, name), "utf8");
-      return { name, content };
+      const data = await fs.readFile(path.join(baseDir, name));
+      const isBinary = name.toLowerCase().endsWith(".png");
+      return {
+        name,
+        data,
+        encoding: (isBinary ? "base64" : "utf8") as "base64" | "utf8",
+        content: data.toString(isBinary ? "base64" : "utf8"),
+      };
     })
   );
 
-  const manifestFile = files.find((f) => f.name === "manifest.json");
+  const manifestFile = rawFiles.find((f) => f.name === "manifest.json");
   let version = "1.0.0";
   if (manifestFile) {
     const parsed = JSON.parse(manifestFile.content) as { version?: unknown };
@@ -126,7 +135,7 @@ async function readExtensionBundle() {
     }
   }
 
-  return { folderName: EXTENSION_FOLDER_NAME, version, files };
+  return { folderName: EXTENSION_FOLDER_NAME, version, rawFiles };
 }
 
 export async function GET(request: NextRequest) {
@@ -135,17 +144,28 @@ export async function GET(request: NextRequest) {
     const format = request.nextUrl.searchParams.get("format");
 
     if (format === "json") {
-      return Response.json(bundle, {
-        headers: {
-          "Cache-Control": "no-store",
+      return Response.json(
+        {
+          folderName: bundle.folderName,
+          version: bundle.version,
+          files: bundle.rawFiles.map((f) => ({
+            name: f.name,
+            content: f.content,
+            encoding: f.encoding,
+          })),
         },
-      });
+        {
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
+      );
     }
 
     const zipBuffer = buildZipBuffer(
-      bundle.files.map((f) => ({
+      bundle.rawFiles.map((f) => ({
         name: `${bundle.folderName}/${f.name}`,
-        data: Buffer.from(f.content, "utf8"),
+        data: f.data,
       }))
     );
 

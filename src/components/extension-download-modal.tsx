@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 interface ExtensionFileEntry {
   name: string;
   content: string;
+  encoding?: "utf8" | "base64";
 }
 
 interface ExtensionBundlePayload {
@@ -29,7 +30,7 @@ interface DirectoryPickerHandle {
     options?: { create?: boolean }
   ) => Promise<{
     createWritable: () => Promise<{
-      write: (data: string) => Promise<void>;
+      write: (data: string | Uint8Array<ArrayBuffer>) => Promise<void>;
       close: () => Promise<void>;
     }>;
   }>;
@@ -138,7 +139,16 @@ export function ExtensionDownloadModal({ open, onClose }: ExtensionDownloadModal
       for (const file of activeBundle.files) {
         const fileHandle = await targetDir.getFileHandle(file.name, { create: true });
         const writable = await fileHandle.createWritable();
-        await writable.write(file.content);
+        if (file.encoding === "base64") {
+          const binary = atob(file.content);
+          const bytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) {
+            bytes[i] = binary.charCodeAt(i);
+          }
+          await writable.write(bytes);
+        } else {
+          await writable.write(file.content);
+        }
         await writable.close();
       }
 
