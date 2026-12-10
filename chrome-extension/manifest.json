@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "KS Express — 80mm Driver Ticket Print",
-  "version": "1.2.9",
+  "version": "1.2.12",
   "description": "80mm Driver Print modal (bold phone & Khmer wait location) and Khmer Wait Words autocomplete for Kim Seng Express BookMeBus.",
   "icons": {
     "16": "icon16.png",

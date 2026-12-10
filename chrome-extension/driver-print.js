@@ -17,14 +17,9 @@
   ];
 
   var PLACEHOLDER_RE = /^(?:[-_\s]+|n\/a|none|null|undefined)$/i;
-  var KHMER_CHAR_RE = /[\u1780-\u17FF]/;
-  var KHMER_LOCATION_WORD_RE =
-    /(?:ចាំ|មុខ|ហួស|ក្បែរ|ក្រោម|ជិត|ស្ពាន|ផ្លូវ|ផ្សារ|ស្តុប|សាខា|រង្វង់មូល|តេឡា|កាល់តិច|សាលា|វត្ត|ពេទ្យ|ធនាគារ|បុរី|អង់តែន|កំពង់ផែ|ភូមិ|ឃុំ|ស្រុក|ខណ្ឌ|សង្កាត់|តា)/;
-  var KHMER_OR_PICKUP_MARKER_RE =
-    /(?:ចាំ|មុខ|ហួស|ក្បែរ|ក្រោម|ជិត|សាខា|ទម្លាក់|ចុះ|ឡើង|សុំ[ឲអ]្យតៃកុង|\bpick\s*up\b)/i;
-  var GENERIC_CITY_ONLY_RE =
-    /^(?:phnom\s*penh|pnh|pp|kampot|kompot|kp|siem\s*reap|sr|kep|mondulkiri|mk|kampong\s*cham|kampong\s*thom)$/i;
-  var KHMER_DRIVER_CALL_RE = /សុំ[ឲអ]្យតៃកុង[^\n\r\][]+/g;
+  var LINKED_WAIT_TOKEN_RE =
+    /[\u1780-\u17FF\u200B-\u200D]*(?:ចង់ចាំ|ចាំ|ឡើងនៅ)[^\s()[\]{}<>"']+/g;
+  var BARE_WAIT_MARKER_ONLY_RE = /^(?:ចង់ចាំ|ចាំ|ឡើងនៅ)+$/;
 
   var lastPrintToken = "";
   var nativePrint = window.print.bind(window);
@@ -335,11 +330,23 @@
       .join("\n");
   }
 
-  function finalizeSegment(raw) {
-    return String(raw || "")
-      .replace(/^[\s\-–—:,.;/()]+|[\s\-–—:,.;/()]+$/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+  function extractLinkedWaitLocations(text) {
+    if (!text) return [];
+    var rawMatches = String(text).match(LINKED_WAIT_TOKEN_RE) || [];
+    var seen = {};
+    var results = [];
+    for (var i = 0; i < rawMatches.length; i++) {
+      var cleaned = rawMatches[i]
+        .replace(/^[,.;:!?/\\\-–—]+|[,.;:!?/\\\-–—]+$/g, "")
+        .replace(/[\u200B-\u200D\uFEFF]+$/g, "")
+        .trim();
+      if (!cleaned || BARE_WAIT_MARKER_ONLY_RE.test(cleaned)) continue;
+      if (!seen[cleaned]) {
+        seen[cleaned] = true;
+        results.push(cleaned);
+      }
+    }
+    return results;
   }
 
   function extractDriverPrintInfo(input) {
@@ -380,67 +387,14 @@
     }
 
     var cleanedDescription = stripDescriptionNoise(rawDescription);
-    var detectedLocation = "";
-
-    if (cleanedDescription) {
-      var parenMatches = [];
-      var pRe = /\(([^()]+)\)/g;
-      var m;
-      while ((m = pRe.exec(cleanedDescription)) !== null) {
-        var seg = finalizeSegment(m[1]);
-        if (seg && KHMER_LOCATION_WORD_RE.test(seg)) {
-          parenMatches.push(seg);
-        }
-      }
-      if (parenMatches.length > 0) {
-        var calls = (cleanedDescription.match(KHMER_DRIVER_CALL_RE) || [])
-          .map(finalizeSegment)
-          .filter(function (s) {
-            return (
-              s &&
-              !parenMatches.some(function (pm) {
-                return pm.indexOf(s) !== -1;
-              })
-            );
-          });
-        detectedLocation = parenMatches.concat(calls).join("\n");
-      }
+    var detectedTokens = extractLinkedWaitLocations(cleanedDescription);
+    if (detectedTokens.length === 0 && pickupNote) {
+      detectedTokens = extractLinkedWaitLocations(stripDescriptionNoise(pickupNote));
     }
-
-    if (!detectedLocation && cleanedDescription) {
-      var markerLines = cleanedDescription
-        .split("\n")
-        .map(finalizeSegment)
-        .filter(function (l) {
-          return l && KHMER_OR_PICKUP_MARKER_RE.test(l);
-        });
-      if (markerLines.length > 0) {
-        detectedLocation = markerLines.join("\n");
-      }
+    if (detectedTokens.length === 0 && pickupAddress) {
+      detectedTokens = extractLinkedWaitLocations(stripDescriptionNoise(pickupAddress));
     }
-
-    if (!detectedLocation) {
-      var specificAddr =
-        pickupAddress && !GENERIC_CITY_ONLY_RE.test(pickupAddress) ? pickupAddress : "";
-      var pickupParts = [specificAddr, pickupNote].filter(Boolean);
-      if (pickupParts.length > 0) {
-        detectedLocation = pickupParts.join(" — ");
-      }
-    }
-
-    if (!detectedLocation && cleanedDescription) {
-      var meaningful = cleanedDescription
-        .split("\n")
-        .map(finalizeSegment)
-        .filter(function (l) {
-          if (!l) return false;
-          if (KHMER_CHAR_RE.test(l)) return true;
-          return l.replace(/[^A-Za-z0-9]/g, "").length >= 3;
-        });
-      if (meaningful.length > 0) {
-        detectedLocation = meaningful.join("\n");
-      }
-    }
+    var detectedLocation = detectedTokens.join("\n");
 
     return {
       phoneDisplay: phones.join(" / "),

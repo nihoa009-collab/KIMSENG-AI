@@ -29,18 +29,10 @@ export interface BookMeBusPrintData {
 
 const PLACEHOLDER_RE = /^(?:[-_\s]+|n\/a|none|null|undefined)$/i;
 
-const KHMER_CHAR_RE = /[\u1780-\u17FF]/;
+const LINKED_WAIT_TOKEN_RE =
+  /[\u1780-\u17FF\u200B-\u200D]*(?:ចង់ចាំ|ចាំ|ឡើងនៅ)[^\s()[\]{}<>"']+/g;
 
-const KHMER_LOCATION_WORD_RE =
-  /(?:ចាំ|មុខ|ហួស|ក្បែរ|ក្រោម|ជិត|ស្ពាន|ផ្លូវ|ផ្សារ|ស្តុប|សាខា|រង្វង់មូល|តេឡា|កាល់តិច|សាលា|វត្ត|ពេទ្យ|ធនាគារ|បុរី|អង់តែន|កំពង់ផែ|ភូមិ|ឃុំ|ស្រុក|ខណ្ឌ|សង្កាត់|តា)/;
-
-const KHMER_OR_PICKUP_MARKER_RE =
-  /(?:ចាំ|មុខ|ហួស|ក្បែរ|ក្រោម|ជិត|សាខា|ទម្លាក់|ចុះ|ឡើង|សុំ[ឲអ]្យតៃកុង|\bpick\s*up\b)/i;
-
-const GENERIC_CITY_ONLY_RE =
-  /^(?:phnom\s*penh|pnh|pp|kampot|kompot|kp|siem\s*reap|sr|kep|mondulkiri|mk|kampong\s*cham|kampong\s*thom)$/i;
-
-const KHMER_DRIVER_CALL_RE = /សុំ[ឲអ]្យតៃកុង[^\n\r\][]+/g;
+const BARE_WAIT_MARKER_ONLY_RE = /^(?:ចង់ចាំ|ចាំ|ឡើងនៅ)+$/;
 
 export function cleanPlaceholderValue(raw: string | null | undefined): string {
   const trimmed = (raw ?? "").replace(/\s+/g, " ").trim();
@@ -158,11 +150,25 @@ export function stripDescriptionNoise(rawText: string): string {
     .join("\n");
 }
 
-function finalizeLocationSegment(raw: string): string {
-  return raw
-    .replace(/^[\s\-–—:,.;/()]+|[\s\-–—:,.;/()]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+export function extractLinkedWaitLocations(text: string): string[] {
+  if (!text) return [];
+  const rawMatches = text.match(LINKED_WAIT_TOKEN_RE) ?? [];
+  const seen = new Set<string>();
+  const results: string[] = [];
+
+  for (const raw of rawMatches) {
+    const cleaned = raw
+      .replace(/^[,.;:!?/\\\-–—]+|[,.;:!?/\\\-–—]+$/g, "")
+      .replace(/[\u200B-\u200D\uFEFF]+$/g, "")
+      .trim();
+    if (!cleaned || BARE_WAIT_MARKER_ONLY_RE.test(cleaned)) continue;
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      results.push(cleaned);
+    }
+  }
+
+  return results;
 }
 
 /**
@@ -205,57 +211,14 @@ export function extractDriverPrintInfo(
   }
 
   const cleanedDescription = stripDescriptionNoise(normalizedRawDescription);
-  let detectedLocation = "";
-
-  // Priority 1: Parenthesized Khmer wait location (e.g., "( ចាំច្រមុះជ្រូកស្ទឹងមានជ័យ )")
-  if (cleanedDescription) {
-    const parenMatches = [...cleanedDescription.matchAll(/\(([^()]+)\)/g)]
-      .map((m) => finalizeLocationSegment(m[1]))
-      .filter((seg) => seg && KHMER_LOCATION_WORD_RE.test(seg));
-
-    if (parenMatches.length > 0) {
-      const driverCalls = (cleanedDescription.match(KHMER_DRIVER_CALL_RE) ?? [])
-        .map((s) => finalizeLocationSegment(s))
-        .filter((s) => s && !parenMatches.some((p) => p.includes(s)));
-      detectedLocation = [...parenMatches, ...driverCalls].join("\n");
-    }
+  let detectedTokens = extractLinkedWaitLocations(cleanedDescription);
+  if (detectedTokens.length === 0 && pickupNote) {
+    detectedTokens = extractLinkedWaitLocations(stripDescriptionNoise(pickupNote));
   }
-
-  // Priority 2: Lines/clauses with Khmer wait or pickup markers
-  if (!detectedLocation && cleanedDescription) {
-    const markerLines = cleanedDescription
-      .split("\n")
-      .map((l) => finalizeLocationSegment(l))
-      .filter((l) => l && KHMER_OR_PICKUP_MARKER_RE.test(l));
-    if (markerLines.length > 0) {
-      detectedLocation = markerLines.join("\n");
-    }
+  if (detectedTokens.length === 0 && pickupAddress) {
+    detectedTokens = extractLinkedWaitLocations(stripDescriptionNoise(pickupAddress));
   }
-
-  // Priority 3: Specific pickup address (ignoring generic city-only values) or pickup note
-  if (!detectedLocation) {
-    const specificAddr =
-      pickupAddress && !GENERIC_CITY_ONLY_RE.test(pickupAddress) ? pickupAddress : "";
-    const pickupParts = [specificAddr, pickupNote].filter(Boolean);
-    if (pickupParts.length > 0) {
-      detectedLocation = pickupParts.join(" — ");
-    }
-  }
-
-  // Priority 4: Fallback to any remaining Khmer or substantial cleaned text
-  if (!detectedLocation && cleanedDescription) {
-    const meaningfulLines = cleanedDescription
-      .split("\n")
-      .map((l) => finalizeLocationSegment(l))
-      .filter((l) => {
-        if (!l) return false;
-        if (KHMER_CHAR_RE.test(l)) return true;
-        return l.replace(/[^A-Za-z0-9]/g, "").length >= 3;
-      });
-    if (meaningfulLines.length > 0) {
-      detectedLocation = meaningfulLines.join("\n");
-    }
-  }
+  const detectedLocation = detectedTokens.join("\n");
 
   return {
     phones,

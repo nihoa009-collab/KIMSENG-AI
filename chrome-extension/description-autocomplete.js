@@ -6,10 +6,13 @@
 
   var PHRASES_KEY = "ks_desc_phrases_v1";
   var PRINT_PRESETS_KEY = "ks_driver_print_presets_v1";
+  var PINNED_TAGS_KEY = "ks_desc_pinned_tags_v1";
+  var DELETED_PHRASES_KEY = "ks_desc_deleted_phrases_v1";
   var MAX_SUGGESTIONS_IDLE = 14;
   var MAX_SUGGESTIONS_SEARCH = 25;
+  var MAX_SUGGESTIONS_EDIT = 40;
 
-  var PINNED_QUICK_TAGS = [
+  var DEFAULT_PINNED_QUICK_TAGS = [
     { label: "មកដល់", insertText: "មកដល់" },
     { label: "តេរួច", insertText: "តេរួច" },
     { label: "យកលុយ", insertText: "យកលុយ" },
@@ -156,20 +159,43 @@
 
   var activeTextarea = null;
   var overlayEl = null;
+  var pinnedRowEl = null;
   var headerActionsEl = null;
   var listEl = null;
   var addToggleBtn = null;
   var saveCurrentBtn = null;
-  var addFormEl = null;
-  var addPhraseInput = null;
-  var addKeywordsInput = null;
-  var isAddOpen = false;
+  var editToggleBtn = null;
+  var resetBtn = null;
+  var overlayFormCtrl = null;
+  var isOverlayEditMode = false;
+  var isOverlayResetConfirm = false;
   var isDismissedForFocus = false;
   var selectedIndex = 0;
   var visibleMatchCount = 0;
   var currentQueryState = null;
   var currentMatches = [];
   var hideTimerId = null;
+  var dataChangeListeners = [];
+
+  function subscribeDataChange(fn) {
+    if (typeof fn !== "function") return function () {};
+    dataChangeListeners.push(fn);
+    return function () {
+      var idx = dataChangeListeners.indexOf(fn);
+      if (idx !== -1) dataChangeListeners.splice(idx, 1);
+    };
+  }
+
+  function notifyDataChanged() {
+    var snapshot = dataChangeListeners.slice();
+    for (var i = 0; i < snapshot.length; i++) {
+      try {
+        snapshot[i]();
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
 
   function normalizeKhmerSearch(text) {
     return String(text || "")
@@ -180,6 +206,190 @@
       .replace(/\s+/g, " ")
       .trim()
       .toLowerCase();
+  }
+
+  function buildPinnedTag(rawText) {
+    var label = String(rawText || "")
+      .replace(KHMER_DIACRITIC_OR_ZW_RE, "")
+      .trim();
+    if (!label) return null;
+    return {
+      label: label,
+      insertText: /:$/.test(label) ? label + " " : label
+    };
+  }
+
+  function cloneDefaultPinnedTags() {
+    var out = [];
+    for (var i = 0; i < DEFAULT_PINNED_QUICK_TAGS.length; i++) {
+      out.push({
+        label: DEFAULT_PINNED_QUICK_TAGS[i].label,
+        insertText: DEFAULT_PINNED_QUICK_TAGS[i].insertText
+      });
+    }
+    return out;
+  }
+
+  function loadPinnedTags() {
+    try {
+      var raw = window.localStorage.getItem(PINNED_TAGS_KEY);
+      if (raw !== null) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          var out = [];
+          var seen = {};
+          for (var i = 0; i < parsed.length; i++) {
+            var item = parsed[i];
+            var tag =
+              typeof item === "string"
+                ? buildPinnedTag(item)
+                : item && typeof item.label === "string"
+                  ? buildPinnedTag(item.label)
+                  : null;
+            if (!tag) continue;
+            if (item && typeof item.insertText === "string" && item.insertText.trim()) {
+              tag.insertText = item.insertText;
+            }
+            var key = normalizeKhmerSearch(tag.label);
+            if (!key || seen[key]) continue;
+            seen[key] = true;
+            out.push(tag);
+          }
+          return out;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return cloneDefaultPinnedTags();
+  }
+
+  function savePinnedTags(tags) {
+    try {
+      window.localStorage.setItem(PINNED_TAGS_KEY, JSON.stringify(tags));
+    } catch {
+      // ignore
+    }
+    notifyDataChanged();
+  }
+
+  function addPinnedTag(rawText) {
+    var tag = buildPinnedTag(rawText);
+    if (!tag) return false;
+    var key = normalizeKhmerSearch(tag.label);
+    var tags = loadPinnedTags();
+    var updated = false;
+    for (var i = 0; i < tags.length; i++) {
+      if (normalizeKhmerSearch(tags[i].label) === key) {
+        tags[i] = tag;
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) {
+      tags.push(tag);
+    }
+    savePinnedTags(tags);
+    return true;
+  }
+
+  function updatePinnedTag(oldLabel, newRawText) {
+    var nextTag = buildPinnedTag(newRawText);
+    if (!nextTag) return false;
+    var oldKey = normalizeKhmerSearch(oldLabel);
+    var nextKey = normalizeKhmerSearch(nextTag.label);
+    var tags = loadPinnedTags();
+    var oldIdx = -1;
+    for (var i = 0; i < tags.length; i++) {
+      if (normalizeKhmerSearch(tags[i].label) === oldKey) {
+        oldIdx = i;
+        break;
+      }
+    }
+    if (oldIdx === -1) {
+      return addPinnedTag(newRawText);
+    }
+    if (nextKey !== oldKey) {
+      var filtered = [];
+      for (var j = 0; j < tags.length; j++) {
+        if (j === oldIdx || normalizeKhmerSearch(tags[j].label) !== nextKey) {
+          filtered.push(tags[j]);
+        }
+      }
+      tags = filtered;
+      oldIdx = -1;
+      for (var k = 0; k < tags.length; k++) {
+        if (normalizeKhmerSearch(tags[k].label) === oldKey) {
+          oldIdx = k;
+          break;
+        }
+      }
+    }
+    if (oldIdx !== -1) {
+      tags[oldIdx] = nextTag;
+    } else {
+      tags.push(nextTag);
+    }
+    savePinnedTags(tags);
+    return true;
+  }
+
+  function removePinnedTag(label) {
+    var targetKey = normalizeKhmerSearch(label);
+    var tags = loadPinnedTags().filter(function (tag) {
+      return normalizeKhmerSearch(tag.label) !== targetKey;
+    });
+    savePinnedTags(tags);
+  }
+
+  function loadDeletedPhraseMap() {
+    var map = {};
+    try {
+      var raw = window.localStorage.getItem(DELETED_PHRASES_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (var i = 0; i < parsed.length; i++) {
+            var k = normalizeKhmerSearch(parsed[i]);
+            if (k) map[k] = true;
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return map;
+  }
+
+  function saveDeletedPhraseMap(map) {
+    var keys = Object.keys(map || {});
+    try {
+      if (keys.length === 0) {
+        window.localStorage.removeItem(DELETED_PHRASES_KEY);
+      } else {
+        window.localStorage.setItem(DELETED_PHRASES_KEY, JSON.stringify(keys));
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function removeFromPrintPresets(targetKey) {
+    if (!targetKey) return;
+    try {
+      var rawPresets = window.localStorage.getItem(PRINT_PRESETS_KEY);
+      if (!rawPresets) return;
+      var presets = JSON.parse(rawPresets);
+      if (!Array.isArray(presets)) return;
+      var filtered = presets.filter(function (p) {
+        return normalizeKhmerSearch(p) !== targetKey;
+      });
+      if (filtered.length !== presets.length) {
+        window.localStorage.setItem(PRINT_PRESETS_KEY, JSON.stringify(filtered));
+      }
+    } catch {
+      // ignore
+    }
   }
 
   function buildDefaultIndexMap() {
@@ -195,19 +405,21 @@
     var list = [];
     var seen = {};
     var defMap = buildDefaultIndexMap();
+    var deletedMap = loadDeletedPhraseMap();
 
-    function pushEntry(phrase, keywords, useCount, isCustom, routes) {
+    function pushEntry(phrase, keywords, useCount, isCustom, routes, keywordsEdited) {
       var cleanPhrase = String(phrase || "")
         .replace(KHMER_DIACRITIC_OR_ZW_RE, "")
         .trim();
       if (!cleanPhrase) return;
       var key = normalizeKhmerSearch(cleanPhrase);
-      if (seen[key]) return;
+      if (deletedMap[key] || seen[key]) return;
       seen[key] = true;
 
       var defEntry = defMap[key];
       var mergedKeywords = String(keywords || "").trim();
-      if (defEntry && defEntry.keywords) {
+      var hasEditedKw = keywordsEdited === true;
+      if (!hasEditedKw && defEntry && defEntry.keywords) {
         if (!mergedKeywords) {
           mergedKeywords = defEntry.keywords;
         } else if (
@@ -229,7 +441,8 @@
         keywords: mergedKeywords,
         useCount: typeof useCount === "number" && Number.isFinite(useCount) ? useCount : 0,
         isCustom: defEntry ? false : Boolean(isCustom),
-        routes: resolvedRoutes
+        routes: resolvedRoutes,
+        keywordsEdited: hasEditedKw
       });
     }
 
@@ -241,14 +454,15 @@
           for (var i = 0; i < parsed.length; i++) {
             var item = parsed[i];
             if (typeof item === "string") {
-              pushEntry(item, "", 5, true, ["custom"]);
+              pushEntry(item, "", 5, true, ["custom"], false);
             } else if (item && item.phrase) {
               pushEntry(
                 item.phrase,
                 item.keywords || "",
                 item.useCount || 0,
                 item.isCustom !== false,
-                item.routes
+                item.routes,
+                item.keywordsEdited === true
               );
             }
           }
@@ -265,7 +479,7 @@
         var presets = JSON.parse(rawPresets);
         if (Array.isArray(presets)) {
           for (var p = 0; p < presets.length; p++) {
-            pushEntry(presets[p], "", 6, true, ["custom"]);
+            pushEntry(presets[p], "", 6, true, ["custom"], false);
           }
         }
       }
@@ -275,21 +489,24 @@
 
     for (var d = 0; d < DEFAULT_PHRASES.length; d++) {
       var def = DEFAULT_PHRASES[d];
-      pushEntry(def.phrase, def.keywords, def.useCount, false, def.routes);
+      pushEntry(def.phrase, def.keywords, def.useCount, false, def.routes, false);
     }
 
     return list;
   }
 
-  function savePhrases(list) {
+  function savePhrases(list, silent) {
     try {
       window.localStorage.setItem(PHRASES_KEY, JSON.stringify(list));
     } catch {
       // ignore
     }
+    if (!silent) {
+      notifyDataChanged();
+    }
   }
 
-  function addOrUpdatePhrase(phrase, keywords, incrementUse) {
+  function addOrUpdatePhrase(phrase, keywords, incrementUse, explicitKeywordsEdit) {
     var cleanPhrase = String(phrase || "")
       .replace(KHMER_DIACRITIC_OR_ZW_RE, "")
       .trim();
@@ -297,11 +514,20 @@
     var targetKey = normalizeKhmerSearch(cleanPhrase);
     var cleanKw = String(keywords || "").trim();
 
+    var deletedMap = loadDeletedPhraseMap();
+    if (deletedMap[targetKey]) {
+      delete deletedMap[targetKey];
+      saveDeletedPhraseMap(deletedMap);
+    }
+
     var list = loadPhrases();
     var found = false;
     for (var i = 0; i < list.length; i++) {
       if (normalizeKhmerSearch(list[i].phrase) === targetKey) {
-        if (cleanKw) {
+        if (explicitKeywordsEdit) {
+          list[i].keywords = cleanKw;
+          list[i].keywordsEdited = true;
+        } else if (cleanKw) {
           var existingKw = list[i].keywords ? list[i].keywords + " " : "";
           if (normalizeKhmerSearch(existingKw).indexOf(normalizeKhmerSearch(cleanKw)) === -1) {
             list[i].keywords = (existingKw + cleanKw).trim();
@@ -320,18 +546,130 @@
         keywords: cleanKw,
         useCount: incrementUse ? 12 : 11,
         isCustom: true,
-        routes: ["custom"]
+        routes: ["custom"],
+        keywordsEdited: Boolean(explicitKeywordsEdit)
       });
     }
     savePhrases(list);
   }
 
+  function updatePhrase(oldPhrase, newPhrase, newKeywords) {
+    var cleanPhrase = String(newPhrase || "")
+      .replace(KHMER_DIACRITIC_OR_ZW_RE, "")
+      .trim();
+    if (!cleanPhrase) return false;
+    var cleanKw = String(newKeywords || "").trim();
+    var oldKey = normalizeKhmerSearch(oldPhrase);
+    var newKey = normalizeKhmerSearch(cleanPhrase);
+    var defMap = buildDefaultIndexMap();
+
+    var deletedMap = loadDeletedPhraseMap();
+    if (deletedMap[newKey]) {
+      delete deletedMap[newKey];
+    }
+
+    var list = loadPhrases();
+    var oldIdx = -1;
+    for (var i = 0; i < list.length; i++) {
+      if (normalizeKhmerSearch(list[i].phrase) === oldKey) {
+        oldIdx = i;
+        break;
+      }
+    }
+
+    var preservedUseCount = oldIdx !== -1 && typeof list[oldIdx].useCount === "number" ? list[oldIdx].useCount : 11;
+    var preservedRoutes =
+      oldIdx !== -1 && Array.isArray(list[oldIdx].routes) && list[oldIdx].routes.length > 0
+        ? list[oldIdx].routes
+        : ["custom"];
+
+    if (oldKey === newKey && oldIdx !== -1) {
+      list[oldIdx].phrase = cleanPhrase;
+      list[oldIdx].keywords = cleanKw;
+      list[oldIdx].keywordsEdited = true;
+      saveDeletedPhraseMap(deletedMap);
+      savePhrases(list);
+      return true;
+    }
+
+    var nextList = [];
+    for (var j = 0; j < list.length; j++) {
+      var itemKey = normalizeKhmerSearch(list[j].phrase);
+      if (itemKey === oldKey) continue;
+      if (itemKey === newKey) {
+        if (typeof list[j].useCount === "number" && list[j].useCount > preservedUseCount) {
+          preservedUseCount = list[j].useCount;
+        }
+        continue;
+      }
+      nextList.push(list[j]);
+    }
+
+    var updatedEntry = {
+      phrase: cleanPhrase,
+      keywords: cleanKw,
+      useCount: preservedUseCount,
+      isCustom: defMap[newKey] ? false : true,
+      routes: defMap[newKey] && Array.isArray(defMap[newKey].routes) ? defMap[newKey].routes : preservedRoutes,
+      keywordsEdited: true
+    };
+
+    var insertIdx = oldIdx >= 0 ? Math.min(oldIdx, nextList.length) : 0;
+    nextList.splice(insertIdx, 0, updatedEntry);
+
+    removeFromPrintPresets(oldKey);
+    if (defMap[oldKey]) {
+      deletedMap[oldKey] = true;
+    }
+    saveDeletedPhraseMap(deletedMap);
+    savePhrases(nextList);
+    return true;
+  }
+
   function removePhrase(phrase) {
     var targetKey = normalizeKhmerSearch(phrase);
+    var defMap = buildDefaultIndexMap();
     var list = loadPhrases().filter(function (item) {
       return normalizeKhmerSearch(item.phrase) !== targetKey;
     });
+    removeFromPrintPresets(targetKey);
+    if (defMap[targetKey]) {
+      var deletedMap = loadDeletedPhraseMap();
+      deletedMap[targetKey] = true;
+      saveDeletedPhraseMap(deletedMap);
+    }
     savePhrases(list);
+  }
+
+  function resetAllDefaults() {
+    var defMap = buildDefaultIndexMap();
+    try {
+      window.localStorage.removeItem(PINNED_TAGS_KEY);
+      window.localStorage.removeItem(DELETED_PHRASES_KEY);
+      var raw = window.localStorage.getItem(PHRASES_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (var i = 0; i < parsed.length; i++) {
+            var item = parsed[i];
+            if (item && typeof item === "object" && item.phrase) {
+              var key = normalizeKhmerSearch(item.phrase);
+              var defEntry = defMap[key];
+              if (defEntry) {
+                item.keywords = defEntry.keywords || "";
+                item.keywordsEdited = false;
+                item.isCustom = false;
+                item.routes = defEntry.routes;
+              }
+            }
+          }
+          window.localStorage.setItem(PHRASES_KEY, JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    notifyDataChanged();
   }
 
   function isDescriptionTextarea(el) {
@@ -482,9 +820,13 @@
     return scored;
   }
 
-  function findMatchingPhrases(queryInfo) {
+  function findMatchingPhrases(queryInfo, maxIdleOverride) {
     var all = loadPhrases();
     var nq = queryInfo.normQuery;
+    var idleLimit =
+      typeof maxIdleOverride === "number" && maxIdleOverride > 0
+        ? maxIdleOverride
+        : MAX_SUGGESTIONS_IDLE;
 
     if (!nq) {
       return all
@@ -492,7 +834,7 @@
         .sort(function (a, b) {
           return (b.useCount || 0) - (a.useCount || 0);
         })
-        .slice(0, MAX_SUGGESTIONS_IDLE)
+        .slice(0, idleLimit)
         .map(function (item) {
           return {
             item: item,
@@ -639,6 +981,334 @@
     positionOverlay();
   }
 
+  function createWordFormController(config) {
+    var getTextarea = config.getTextarea;
+    var onDataMutated = config.onDataMutated || function () {};
+    var onStateChange = config.onStateChange || function () {};
+
+    var openFlag = false;
+    var section = "phrase";
+    var editingTarget = null;
+
+    var formEl = document.createElement("div");
+    formEl.className = "ks-desc-add-form";
+    formEl.style.display = "none";
+
+    var formBar = document.createElement("div");
+    formBar.className = "ks-desc-form-bar";
+
+    var sectionSwitchWrap = document.createElement("div");
+    sectionSwitchWrap.style.display = "flex";
+    sectionSwitchWrap.style.gap = "5px";
+    sectionSwitchWrap.style.alignItems = "center";
+
+    var topTabBtn = document.createElement("button");
+    topTabBtn.type = "button";
+    topTabBtn.className = "ks-desc-form-tab";
+    topTabBtn.textContent = "Top Tag (Blue)";
+
+    var phraseTabBtn = document.createElement("button");
+    phraseTabBtn.type = "button";
+    phraseTabBtn.className = "ks-desc-form-tab";
+    phraseTabBtn.textContent = "Bottom Phrase (Gray)";
+
+    sectionSwitchWrap.appendChild(topTabBtn);
+    sectionSwitchWrap.appendChild(phraseTabBtn);
+
+    var modeLabel = document.createElement("span");
+    modeLabel.className = "ks-desc-form-mode-label";
+    modeLabel.style.display = "none";
+
+    formBar.appendChild(sectionSwitchWrap);
+    formBar.appendChild(modeLabel);
+
+    var inputsRow = document.createElement("div");
+    inputsRow.className = "ks-desc-form-inputs";
+
+    var textInput = document.createElement("input");
+    textInput.type = "text";
+    textInput.className = "ks-desc-input";
+
+    var keywordsInput = document.createElement("input");
+    keywordsInput.type = "text";
+    keywordsInput.className = "ks-desc-input ks-desc-input-kw";
+    keywordsInput.placeholder = "Keywords (optional, e.g. ជ្រូក ស្ទឹង)";
+
+    var saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "ks-desc-btn ks-desc-btn-primary";
+    saveBtn.textContent = "Save";
+
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "ks-desc-btn";
+    cancelBtn.textContent = "Cancel";
+
+    inputsRow.appendChild(textInput);
+    inputsRow.appendChild(keywordsInput);
+    inputsRow.appendChild(saveBtn);
+    inputsRow.appendChild(cancelBtn);
+
+    formEl.appendChild(formBar);
+    formEl.appendChild(inputsRow);
+
+    function syncFormUi() {
+      var isPinned = section === "pinned";
+      if (editingTarget) {
+        sectionSwitchWrap.style.display = "none";
+        modeLabel.style.display = "inline";
+        modeLabel.textContent = isPinned ? "Editing Top Tag" : "Editing Bottom Phrase";
+        saveBtn.textContent = "Update";
+      } else {
+        sectionSwitchWrap.style.display = "flex";
+        modeLabel.style.display = "none";
+        topTabBtn.className =
+          "ks-desc-form-tab" + (isPinned ? " ks-desc-form-tab-active" : "");
+        phraseTabBtn.className =
+          "ks-desc-form-tab" + (!isPinned ? " ks-desc-form-tab-active" : "");
+        saveBtn.textContent = "Save";
+      }
+
+      if (isPinned) {
+        textInput.placeholder = "Quick tag (e.g. មកដល់, Onederz, Code:)";
+        keywordsInput.style.display = "none";
+      } else {
+        textInput.placeholder = "Full Khmer phrase (e.g. ចាំច្រមុះជ្រូកស្ទឹងមានជ័យ)";
+        keywordsInput.style.display = "";
+      }
+    }
+
+    function openAdd(targetSection, initialText, focusKeywords) {
+      openFlag = true;
+      editingTarget = null;
+      section = targetSection === "pinned" ? "pinned" : "phrase";
+      textInput.value = initialText || "";
+      keywordsInput.value = "";
+      syncFormUi();
+      formEl.style.display = "flex";
+      onStateChange();
+      if (focusKeywords && section === "phrase") {
+        keywordsInput.focus();
+      } else {
+        textInput.focus();
+      }
+    }
+
+    function openEdit(targetSection, originalText, initialKeywords) {
+      openFlag = true;
+      section = targetSection === "pinned" ? "pinned" : "phrase";
+      editingTarget = {
+        section: section,
+        originalText: originalText
+      };
+      textInput.value = originalText || "";
+      keywordsInput.value = initialKeywords || "";
+      syncFormUi();
+      formEl.style.display = "flex";
+      onStateChange();
+      textInput.focus();
+      try {
+        textInput.select();
+      } catch {
+        // ignore selection errors
+      }
+    }
+
+    function close(refocusTextarea, silent) {
+      var wasActive = openFlag || editingTarget !== null;
+      openFlag = false;
+      editingTarget = null;
+      textInput.value = "";
+      keywordsInput.value = "";
+      formEl.style.display = "none";
+      if (!silent && wasActive) {
+        onStateChange();
+      }
+      if (refocusTextarea) {
+        var ta = getTextarea();
+        if (ta) ta.focus();
+      }
+    }
+
+    function submit() {
+      var val = textInput.value.trim();
+      if (!val) {
+        textInput.focus();
+        return;
+      }
+      if (editingTarget) {
+        if (editingTarget.section === "pinned") {
+          updatePinnedTag(editingTarget.originalText, val);
+        } else {
+          updatePhrase(editingTarget.originalText, val, keywordsInput.value.trim());
+        }
+      } else if (section === "pinned") {
+        addPinnedTag(val);
+      } else {
+        addOrUpdatePhrase(val, keywordsInput.value.trim(), true, true);
+      }
+      openFlag = false;
+      editingTarget = null;
+      textInput.value = "";
+      keywordsInput.value = "";
+      formEl.style.display = "none";
+      onDataMutated();
+      onStateChange();
+      var ta = getTextarea();
+      if (ta) ta.focus();
+    }
+
+    topTabBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      if (editingTarget) return;
+      section = "pinned";
+      syncFormUi();
+      onStateChange();
+      textInput.focus();
+    });
+
+    phraseTabBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      if (editingTarget) return;
+      section = "phrase";
+      syncFormUi();
+      onStateChange();
+      textInput.focus();
+    });
+
+    saveBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+    });
+
+    saveBtn.addEventListener("click", function () {
+      submit();
+    });
+
+    cancelBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      close(true);
+    });
+
+    formEl.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        submit();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
+      }
+    });
+
+    return {
+      element: formEl,
+      isOpen: function () {
+        return openFlag;
+      },
+      getEditingTarget: function () {
+        return editingTarget;
+      },
+      openAdd: openAdd,
+      openEdit: openEdit,
+      close: close,
+      clearIfEditing: function (targetSection, text) {
+        if (
+          editingTarget &&
+          editingTarget.section === targetSection &&
+          normalizeKhmerSearch(editingTarget.originalText) === normalizeKhmerSearch(text)
+        ) {
+          close(false);
+        }
+      }
+    };
+  }
+
+  function renderPinnedRowInto(container, tags, options) {
+    if (!container) return;
+    var opts = options || {};
+    var isEditMode = Boolean(opts.isEditMode);
+    var editingTarget = opts.editingTarget || null;
+    var onSelect = opts.onSelect || function () {};
+    var onEdit = opts.onEdit || function () {};
+    var onDelete = opts.onDelete || function () {};
+    var onAddClick = opts.onAddClick || function () {};
+
+    container.innerHTML = "";
+
+    if (tags.length === 0) {
+      var emptyTagMsg = document.createElement("span");
+      emptyTagMsg.className = "ks-desc-empty";
+      emptyTagMsg.textContent = "No quick tags.";
+      container.appendChild(emptyTagMsg);
+    }
+
+    for (var p = 0; p < tags.length; p++) {
+      (function (tag) {
+        var isBeingEdited =
+          editingTarget &&
+          editingTarget.section === "pinned" &&
+          normalizeKhmerSearch(editingTarget.originalText) === normalizeKhmerSearch(tag.label);
+
+        var chip = document.createElement("div");
+        chip.className = "ks-desc-pinned-chip" + (isBeingEdited ? " ks-desc-chip-editing" : "");
+
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ks-desc-pinned-chip-btn";
+        btn.textContent = tag.label;
+        btn.addEventListener("mousedown", function (e) {
+          e.preventDefault();
+          if (isEditMode) {
+            onEdit(tag);
+          } else {
+            onSelect(tag);
+          }
+        });
+        chip.appendChild(btn);
+
+        if (isEditMode) {
+          var editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "ks-desc-chip-edit ks-desc-pinned-edit";
+          editBtn.textContent = "✎";
+          editBtn.title = "Edit quick tag";
+          editBtn.addEventListener("mousedown", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            onEdit(tag);
+          });
+          chip.appendChild(editBtn);
+
+          var delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "ks-desc-chip-del ks-desc-pinned-del";
+          delBtn.textContent = "×";
+          delBtn.title = "Delete quick tag";
+          delBtn.addEventListener("mousedown", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            onDelete(tag);
+          });
+          chip.appendChild(delBtn);
+        }
+
+        container.appendChild(chip);
+      })(tags[p]);
+    }
+
+    var addTagBtn = document.createElement("button");
+    addTagBtn.type = "button";
+    addTagBtn.className = "ks-desc-pinned-add";
+    addTagBtn.textContent = isEditMode || tags.length === 0 ? "+ Tag" : "+";
+    addTagBtn.title = "Add quick tag to top section";
+    addTagBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      onAddClick();
+    });
+    container.appendChild(addTagBtn);
+  }
+
   function ensureOverlayElements() {
     if (overlayEl) return overlayEl;
 
@@ -655,138 +1325,174 @@
     saveCurrentBtn.className = "ks-desc-btn";
     saveCurrentBtn.textContent = "+ Save Box";
     saveCurrentBtn.title = "Save the current Khmer text in Description as a familiar phrase";
-    saveCurrentBtn.addEventListener("mousedown", function (e) {
-      e.preventDefault();
-      if (!activeTextarea) return;
-      var currentVal = (activeTextarea.value || "").trim();
-      if (!currentVal) return;
-      isAddOpen = true;
-      addFormEl.style.display = "flex";
-      addPhraseInput.value = currentVal;
-      addKeywordsInput.value = "";
-      addKeywordsInput.focus();
-      positionOverlay();
-    });
 
     addToggleBtn = document.createElement("button");
     addToggleBtn.type = "button";
     addToggleBtn.className = "ks-desc-btn";
     addToggleBtn.textContent = "+ Add Word";
-    addToggleBtn.addEventListener("mousedown", function (e) {
-      e.preventDefault();
-      isAddOpen = !isAddOpen;
-      addFormEl.style.display = isAddOpen ? "flex" : "none";
-      if (isAddOpen) {
-        if (currentQueryState && currentQueryState.hasKhmer && !addPhraseInput.value) {
-          addPhraseInput.value = currentQueryState.rawQuery;
-        }
-        addPhraseInput.focus();
-      } else if (activeTextarea) {
-        activeTextarea.focus();
-      }
-      positionOverlay();
-    });
+
+    editToggleBtn = document.createElement("button");
+    editToggleBtn.type = "button";
+    editToggleBtn.className = "ks-desc-btn";
+    editToggleBtn.textContent = "Edit";
+    editToggleBtn.title = "Edit or delete words in both top and bottom sections";
+
+    resetBtn = document.createElement("button");
+    resetBtn.type = "button";
+    resetBtn.className = "ks-desc-btn";
+    resetBtn.textContent = "Reset";
+    resetBtn.title = "Restore default tags and phrases";
+    resetBtn.style.display = "none";
 
     var closeBtn = document.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "ks-desc-close";
     closeBtn.textContent = "×";
     closeBtn.title = "Hide overlay (Esc)";
+
+    headerActionsEl.appendChild(saveCurrentBtn);
+    headerActionsEl.appendChild(addToggleBtn);
+    headerActionsEl.appendChild(editToggleBtn);
+    headerActionsEl.appendChild(resetBtn);
+    headerActionsEl.appendChild(closeBtn);
+
+    overlayFormCtrl = createWordFormController({
+      getTextarea: function () {
+        return activeTextarea;
+      },
+      onDataMutated: function () {
+        updateOverlayContent();
+      },
+      onStateChange: function () {
+        if (!overlayEl || overlayEl.style.display === "none" || !activeTextarea || isDismissedForFocus) {
+          return;
+        }
+        renderOverlayPinnedRow();
+        renderChips();
+        positionOverlay();
+      }
+    });
+
+    function clearResetConfirm() {
+      isOverlayResetConfirm = false;
+      resetBtn.textContent = "Reset";
+      resetBtn.className = "ks-desc-btn";
+    }
+
+    function syncEditControls() {
+      overlayEl.classList.toggle("ks-desc-editing", isOverlayEditMode);
+      editToggleBtn.textContent = isOverlayEditMode ? "Done" : "Edit";
+      editToggleBtn.className =
+        "ks-desc-btn" + (isOverlayEditMode ? " ks-desc-btn-active" : "");
+      resetBtn.style.display = isOverlayEditMode ? "" : "none";
+      if (!isOverlayEditMode) {
+        clearResetConfirm();
+      }
+    }
+
+    saveCurrentBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      clearResetConfirm();
+      if (!activeTextarea) return;
+      var currentVal = (activeTextarea.value || "").trim();
+      if (!currentVal) return;
+      overlayFormCtrl.openAdd("phrase", currentVal, true);
+    });
+
+    addToggleBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      clearResetConfirm();
+      if (overlayFormCtrl.isOpen()) {
+        overlayFormCtrl.close(true);
+      } else {
+        var initialText =
+          currentQueryState && currentQueryState.hasKhmer ? currentQueryState.rawQuery : "";
+        overlayFormCtrl.openAdd("phrase", initialText, false);
+      }
+    });
+
+    editToggleBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      isOverlayEditMode = !isOverlayEditMode;
+      syncEditControls();
+      if (!isOverlayEditMode && overlayFormCtrl.getEditingTarget()) {
+        overlayFormCtrl.close(false);
+      }
+      updateOverlayContent();
+      positionOverlay();
+    });
+
+    resetBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      if (!isOverlayResetConfirm) {
+        isOverlayResetConfirm = true;
+        resetBtn.textContent = "Confirm?";
+        resetBtn.className = "ks-desc-btn ks-desc-btn-danger";
+        return;
+      }
+      clearResetConfirm();
+      overlayFormCtrl.close(false);
+      resetAllDefaults();
+    });
+
     closeBtn.addEventListener("mousedown", function (e) {
       e.preventDefault();
       isDismissedForFocus = true;
       hideOverlay();
     });
 
-    headerActionsEl.appendChild(saveCurrentBtn);
-    headerActionsEl.appendChild(addToggleBtn);
-    headerActionsEl.appendChild(closeBtn);
-
-    addFormEl = document.createElement("div");
-    addFormEl.className = "ks-desc-add-form";
-    addFormEl.style.display = "none";
-
-    addPhraseInput = document.createElement("input");
-    addPhraseInput.type = "text";
-    addPhraseInput.className = "ks-desc-input";
-    addPhraseInput.placeholder = "Full Khmer phrase (e.g. ចាំច្រមុះជ្រូកស្ទឹងមានជ័យ)";
-
-    addKeywordsInput = document.createElement("input");
-    addKeywordsInput.type = "text";
-    addKeywordsInput.className = "ks-desc-input ks-desc-input-kw";
-    addKeywordsInput.placeholder = "Keywords (optional, e.g. ជ្រូក ស្ទឹង)";
-
-    var savePhraseBtn = document.createElement("button");
-    savePhraseBtn.type = "button";
-    savePhraseBtn.className = "ks-desc-btn ks-desc-btn-primary";
-    savePhraseBtn.textContent = "Save";
-    savePhraseBtn.addEventListener("click", function () {
-      var phraseVal = addPhraseInput.value.trim();
-      if (!phraseVal) return;
-      addOrUpdatePhrase(phraseVal, addKeywordsInput.value.trim(), true);
-      addPhraseInput.value = "";
-      addKeywordsInput.value = "";
-      isAddOpen = false;
-      addFormEl.style.display = "none";
-      updateOverlayContent();
-      positionOverlay();
-      if (activeTextarea) activeTextarea.focus();
-    });
-
-    addFormEl.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        savePhraseBtn.click();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        isAddOpen = false;
-        addFormEl.style.display = "none";
-        positionOverlay();
-        if (activeTextarea) activeTextarea.focus();
-      }
-    });
-
-    addFormEl.appendChild(addPhraseInput);
-    addFormEl.appendChild(addKeywordsInput);
-    addFormEl.appendChild(savePhraseBtn);
+    pinnedRowEl = document.createElement("div");
+    pinnedRowEl.className = "ks-desc-pinned-row";
 
     listEl = document.createElement("div");
     listEl.className = "ks-desc-chips";
-
-    var pinnedRow = createPinnedRowElement(function (tag) {
-      insertFixedTag(tag.insertText);
-    });
 
     var row2 = document.createElement("div");
     row2.className = "ks-desc-row2";
     row2.appendChild(listEl);
     row2.appendChild(headerActionsEl);
 
-    overlayEl.appendChild(pinnedRow);
+    overlayEl.appendChild(pinnedRowEl);
     overlayEl.appendChild(row2);
-    overlayEl.appendChild(addFormEl);
+    overlayEl.appendChild(overlayFormCtrl.element);
 
     document.body.appendChild(overlayEl);
+
+    subscribeDataChange(function () {
+      if (overlayEl && overlayEl.style.display !== "none" && activeTextarea) {
+        updateOverlayContent();
+        positionOverlay();
+      }
+    });
+
     return overlayEl;
   }
 
-  function createPinnedRowElement(onTagSelect) {
-    var pinnedRow = document.createElement("div");
-    pinnedRow.className = "ks-desc-pinned-row";
-    for (var p = 0; p < PINNED_QUICK_TAGS.length; p++) {
-      (function (tag) {
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "ks-desc-pinned-chip";
-        btn.textContent = tag.label;
-        btn.addEventListener("mousedown", function (e) {
-          e.preventDefault();
-          onTagSelect(tag);
-        });
-        pinnedRow.appendChild(btn);
-      })(PINNED_QUICK_TAGS[p]);
-    }
-    return pinnedRow;
+  function renderOverlayPinnedRow() {
+    if (!pinnedRowEl) return;
+    renderPinnedRowInto(pinnedRowEl, loadPinnedTags(), {
+      isEditMode: isOverlayEditMode,
+      editingTarget: overlayFormCtrl ? overlayFormCtrl.getEditingTarget() : null,
+      onSelect: function (tag) {
+        insertFixedTag(tag.insertText);
+      },
+      onEdit: function (tag) {
+        if (overlayFormCtrl) {
+          overlayFormCtrl.openEdit("pinned", tag.label, "");
+        }
+      },
+      onDelete: function (tag) {
+        if (overlayFormCtrl) {
+          overlayFormCtrl.clearIfEditing("pinned", tag.label);
+        }
+        removePinnedTag(tag.label);
+      },
+      onAddClick: function () {
+        if (overlayFormCtrl) {
+          overlayFormCtrl.openAdd("pinned", "", false);
+        }
+      }
+    });
   }
 
   function trimChipsToMaxRows(container, maxRows) {
@@ -819,14 +1525,29 @@
 
   function trimChipsToSingleRow() {
     if (!listEl) return;
+    if (isOverlayEditMode) {
+      var chips = listEl.querySelectorAll(".ks-desc-chip");
+      for (var i = 0; i < chips.length; i++) {
+        chips[i].style.display = "";
+      }
+      visibleMatchCount = currentMatches.length;
+      return;
+    }
     visibleMatchCount = trimChipsToMaxRows(listEl, 1);
     if (selectedIndex >= visibleMatchCount) {
       selectedIndex = 0;
     }
   }
 
-  function renderSuggestionChipsInto(container, matches, queryState, activeIndex, onSelect, onDelete) {
+  function renderSuggestionChipsInto(container, matches, queryState, activeIndex, options) {
     if (!container) return;
+    var opts = options || {};
+    var isEditMode = Boolean(opts.isEditMode);
+    var editingTarget = opts.editingTarget || null;
+    var onSelect = opts.onSelect || function () {};
+    var onEdit = opts.onEdit || function () {};
+    var onDelete = opts.onDelete || function () {};
+
     container.innerHTML = "";
 
     if (matches.length === 0) {
@@ -842,10 +1563,16 @@
 
     for (var i = 0; i < matches.length; i++) {
       (function (entry, idx) {
+        var isBeingEdited =
+          editingTarget &&
+          editingTarget.section === "phrase" &&
+          normalizeKhmerSearch(editingTarget.originalText) === normalizeKhmerSearch(entry.item.phrase);
+
         var chip = document.createElement("div");
         chip.className =
           "ks-desc-chip" +
-          (entry.matchedQuery && idx === activeIndex ? " ks-desc-chip-active" : "");
+          (entry.matchedQuery && idx === activeIndex ? " ks-desc-chip-active" : "") +
+          (isBeingEdited ? " ks-desc-chip-editing" : "");
 
         var insertBtn = document.createElement("button");
         insertBtn.type = "button";
@@ -856,23 +1583,51 @@
         }
         insertBtn.addEventListener("mousedown", function (e) {
           e.preventDefault();
-          onSelect(entry);
+          if (isEditMode) {
+            onEdit(entry);
+          } else {
+            onSelect(entry);
+          }
         });
 
         chip.appendChild(insertBtn);
 
-        if (entry.item.isCustom) {
+        if (isEditMode) {
+          var editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "ks-desc-chip-edit";
+          editBtn.textContent = "✎";
+          editBtn.title = "Edit phrase";
+          editBtn.addEventListener("mousedown", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            onEdit(entry);
+          });
+          chip.appendChild(editBtn);
+
           var delBtn = document.createElement("button");
           delBtn.type = "button";
           delBtn.className = "ks-desc-chip-del";
           delBtn.textContent = "×";
-          delBtn.title = "Remove saved phrase";
+          delBtn.title = "Delete phrase";
           delBtn.addEventListener("mousedown", function (e) {
             e.preventDefault();
             e.stopPropagation();
             onDelete(entry);
           });
           chip.appendChild(delBtn);
+        } else if (entry.item.isCustom) {
+          var quickDelBtn = document.createElement("button");
+          quickDelBtn.type = "button";
+          quickDelBtn.className = "ks-desc-chip-del";
+          quickDelBtn.textContent = "×";
+          quickDelBtn.title = "Remove saved phrase";
+          quickDelBtn.addEventListener("mousedown", function (e) {
+            e.preventDefault();
+            e.stopPropagation();
+            onDelete(entry);
+          });
+          chip.appendChild(quickDelBtn);
         }
 
         container.appendChild(chip);
@@ -888,20 +1643,24 @@
       selectedIndex = 0;
     }
 
-    renderSuggestionChipsInto(
-      listEl,
-      currentMatches,
-      currentQueryState,
-      selectedIndex,
-      function (entry) {
+    renderSuggestionChipsInto(listEl, currentMatches, currentQueryState, selectedIndex, {
+      isEditMode: isOverlayEditMode,
+      editingTarget: overlayFormCtrl ? overlayFormCtrl.getEditingTarget() : null,
+      onSelect: function (entry) {
         applySuggestion(entry);
       },
-      function (entry) {
+      onEdit: function (entry) {
+        if (overlayFormCtrl) {
+          overlayFormCtrl.openEdit("phrase", entry.item.phrase, entry.item.keywords || "");
+        }
+      },
+      onDelete: function (entry) {
+        if (overlayFormCtrl) {
+          overlayFormCtrl.clearIfEditing("phrase", entry.item.phrase);
+        }
         removePhrase(entry.item.phrase);
-        updateOverlayContent();
-        positionOverlay();
       }
-    );
+    });
   }
 
   function updateOverlayContent() {
@@ -912,11 +1671,15 @@
     ensureOverlayElements();
 
     currentQueryState = extractQueryAtCaret(activeTextarea);
-    currentMatches = findMatchingPhrases(currentQueryState);
+    currentMatches = findMatchingPhrases(
+      currentQueryState,
+      isOverlayEditMode ? MAX_SUGGESTIONS_EDIT : MAX_SUGGESTIONS_IDLE
+    );
 
     var hasBoxText = (activeTextarea.value || "").trim().length > 0;
     saveCurrentBtn.disabled = !hasBoxText;
 
+    renderOverlayPinnedRow();
     renderChips();
   }
 
@@ -945,23 +1708,41 @@
     var overlayHeight = overlayEl.offsetHeight || 96;
     var spaceBelow = window.innerHeight - rect.bottom - 8;
     var spaceAbove = rect.top - 8;
+    var maxCap = isOverlayEditMode ? 440 : 320;
     if (spaceBelow >= Math.min(overlayHeight, 120) || spaceBelow >= spaceAbove) {
       overlayEl.style.bottom = "auto";
       overlayEl.style.top = Math.max(8, rect.bottom + 6) + "px";
-      overlayEl.style.maxHeight = Math.max(120, Math.min(spaceBelow, 320)) + "px";
+      overlayEl.style.maxHeight = Math.max(120, Math.min(spaceBelow, maxCap)) + "px";
     } else {
       overlayEl.style.top = "auto";
       overlayEl.style.bottom = Math.max(8, window.innerHeight - rect.top + 6) + "px";
-      overlayEl.style.maxHeight = Math.max(120, Math.min(spaceAbove, 320)) + "px";
+      overlayEl.style.maxHeight = Math.max(120, Math.min(spaceAbove, maxCap)) + "px";
     }
   }
 
   function hideOverlay() {
+    if (hideTimerId) {
+      window.clearTimeout(hideTimerId);
+      hideTimerId = null;
+    }
+    isOverlayEditMode = false;
+    isOverlayResetConfirm = false;
+    if (overlayFormCtrl) {
+      overlayFormCtrl.close(false, true);
+    }
+    if (editToggleBtn) {
+      editToggleBtn.textContent = "Edit";
+      editToggleBtn.className = "ks-desc-btn";
+    }
+    if (resetBtn) {
+      resetBtn.style.display = "none";
+      resetBtn.textContent = "Reset";
+      resetBtn.className = "ks-desc-btn";
+    }
     if (overlayEl) {
+      overlayEl.classList.remove("ks-desc-editing");
       overlayEl.style.display = "none";
     }
-    isAddOpen = false;
-    if (addFormEl) addFormEl.style.display = "none";
   }
 
   function showForTextarea(textarea) {
@@ -980,6 +1761,26 @@
   }
 
   document.addEventListener(
+    "mousedown",
+    function (e) {
+      if (!overlayEl || overlayEl.style.display === "none") return;
+      var target = e.target;
+      if (target && (overlayEl.contains(target) || (target.closest && target.closest("#ks-desc-overlay")))) {
+        return;
+      }
+      if (activeTextarea && (target === activeTextarea || activeTextarea.contains(target))) {
+        return;
+      }
+      if (isDescriptionTextarea(target)) {
+        return;
+      }
+      activeTextarea = null;
+      hideOverlay();
+    },
+    true
+  );
+
+  document.addEventListener(
     "focusin",
     function (e) {
       var target = e.target;
@@ -993,8 +1794,8 @@
       if (isDescriptionTextarea(target)) {
         showForTextarea(target);
       } else {
-        hideOverlay();
         activeTextarea = null;
+        hideOverlay();
       }
     },
     true
@@ -1008,6 +1809,7 @@
         var active = document.activeElement;
         if (overlayEl && active && overlayEl.contains(active)) return;
         if (activeTextarea && active === activeTextarea) return;
+        activeTextarea = null;
         hideOverlay();
       }, 120);
     },
@@ -1029,6 +1831,11 @@
   document.addEventListener(
     "click",
     function (e) {
+      if (isDescriptionTextarea(e.target)) {
+        isDismissedForFocus = false;
+        showForTextarea(e.target);
+        return;
+      }
       if (!activeTextarea || e.target !== activeTextarea) return;
       updateOverlayContent();
       positionOverlay();
@@ -1119,17 +1926,15 @@
     var panelQueryState = extractQueryAtCaret(textarea);
     var panelSelectedIndex = 0;
     var panelVisibleCount = 0;
-    var panelAddOpen = false;
+    var panelEditMode = false;
+    var panelResetConfirm = false;
 
     var panelEl = document.createElement("div");
     panelEl.className = "ks-dp-suggest-panel";
     panelEl.setAttribute("role", "listbox");
 
-    var panelPinnedRow = createPinnedRowElement(function (tag) {
-      insertPinnedTagIntoTextarea(textarea, tag.insertText);
-      onValueChange();
-      refresh();
-    });
+    var panelPinnedRow = document.createElement("div");
+    panelPinnedRow.className = "ks-desc-pinned-row";
 
     var panelListEl = document.createElement("div");
     panelListEl.className = "ks-desc-chips";
@@ -1148,31 +1953,36 @@
     panelAddToggleBtn.className = "ks-desc-btn";
     panelAddToggleBtn.textContent = "+ Add Word";
 
+    var panelEditToggleBtn = document.createElement("button");
+    panelEditToggleBtn.type = "button";
+    panelEditToggleBtn.className = "ks-desc-btn";
+    panelEditToggleBtn.textContent = "Edit";
+    panelEditToggleBtn.title = "Edit or delete words in both top and bottom sections";
+
+    var panelResetBtn = document.createElement("button");
+    panelResetBtn.type = "button";
+    panelResetBtn.className = "ks-desc-btn";
+    panelResetBtn.textContent = "Reset";
+    panelResetBtn.title = "Restore default tags and phrases";
+    panelResetBtn.style.display = "none";
+
     panelHeaderActions.appendChild(panelSaveBoxBtn);
     panelHeaderActions.appendChild(panelAddToggleBtn);
+    panelHeaderActions.appendChild(panelEditToggleBtn);
+    panelHeaderActions.appendChild(panelResetBtn);
 
-    var panelAddFormEl = document.createElement("div");
-    panelAddFormEl.className = "ks-desc-add-form";
-    panelAddFormEl.style.display = "none";
-
-    var panelPhraseInput = document.createElement("input");
-    panelPhraseInput.type = "text";
-    panelPhraseInput.className = "ks-desc-input";
-    panelPhraseInput.placeholder = "Full Khmer phrase (e.g. ចាំច្រមុះជ្រូកស្ទឹងមានជ័យ)";
-
-    var panelKeywordsInput = document.createElement("input");
-    panelKeywordsInput.type = "text";
-    panelKeywordsInput.className = "ks-desc-input ks-desc-input-kw";
-    panelKeywordsInput.placeholder = "Keywords (optional, e.g. ជ្រូក ស្ទឹង)";
-
-    var panelSavePhraseBtn = document.createElement("button");
-    panelSavePhraseBtn.type = "button";
-    panelSavePhraseBtn.className = "ks-desc-btn ks-desc-btn-primary";
-    panelSavePhraseBtn.textContent = "Save";
-
-    panelAddFormEl.appendChild(panelPhraseInput);
-    panelAddFormEl.appendChild(panelKeywordsInput);
-    panelAddFormEl.appendChild(panelSavePhraseBtn);
+    var panelFormCtrl = createWordFormController({
+      getTextarea: function () {
+        return textarea;
+      },
+      onDataMutated: function () {
+        refresh();
+      },
+      onStateChange: function () {
+        renderPanelPinnedRow();
+        renderAndTrimPanelChips();
+      }
+    });
 
     var panelRow2 = document.createElement("div");
     panelRow2.className = "ks-desc-row2";
@@ -1181,13 +1991,52 @@
 
     panelEl.appendChild(panelPinnedRow);
     panelEl.appendChild(panelRow2);
-    panelEl.appendChild(panelAddFormEl);
+    panelEl.appendChild(panelFormCtrl.element);
+
+    function clearPanelResetConfirm() {
+      panelResetConfirm = false;
+      panelResetBtn.textContent = "Reset";
+      panelResetBtn.className = "ks-desc-btn";
+    }
+
+    function syncPanelEditControls() {
+      panelEl.classList.toggle("ks-desc-editing", panelEditMode);
+      panelEditToggleBtn.textContent = panelEditMode ? "Done" : "Edit";
+      panelEditToggleBtn.className =
+        "ks-desc-btn" + (panelEditMode ? " ks-desc-btn-active" : "");
+      panelResetBtn.style.display = panelEditMode ? "" : "none";
+      if (!panelEditMode) {
+        clearPanelResetConfirm();
+      }
+    }
 
     function applyInlineSuggestion(entry) {
       applySuggestionToTextarea(textarea, entry, panelQueryState);
       panelSelectedIndex = 0;
       onValueChange();
       refresh();
+    }
+
+    function renderPanelPinnedRow() {
+      renderPinnedRowInto(panelPinnedRow, loadPinnedTags(), {
+        isEditMode: panelEditMode,
+        editingTarget: panelFormCtrl.getEditingTarget(),
+        onSelect: function (tag) {
+          insertPinnedTagIntoTextarea(textarea, tag.insertText);
+          onValueChange();
+          refresh();
+        },
+        onEdit: function (tag) {
+          panelFormCtrl.openEdit("pinned", tag.label, "");
+        },
+        onDelete: function (tag) {
+          panelFormCtrl.clearIfEditing("pinned", tag.label);
+          removePinnedTag(tag.label);
+        },
+        onAddClick: function () {
+          panelFormCtrl.openAdd("pinned", "", false);
+        }
+      });
     }
 
     function renderAndTrimPanelChips() {
@@ -1197,19 +2046,29 @@
         panelSelectedIndex = 0;
       }
 
-      renderSuggestionChipsInto(
-        panelListEl,
-        panelMatches,
-        panelQueryState,
-        panelSelectedIndex,
-        function (entry) {
+      renderSuggestionChipsInto(panelListEl, panelMatches, panelQueryState, panelSelectedIndex, {
+        isEditMode: panelEditMode,
+        editingTarget: panelFormCtrl.getEditingTarget(),
+        onSelect: function (entry) {
           applyInlineSuggestion(entry);
         },
-        function (entry) {
+        onEdit: function (entry) {
+          panelFormCtrl.openEdit("phrase", entry.item.phrase, entry.item.keywords || "");
+        },
+        onDelete: function (entry) {
+          panelFormCtrl.clearIfEditing("phrase", entry.item.phrase);
           removePhrase(entry.item.phrase);
-          refresh();
         }
-      );
+      });
+
+      if (panelEditMode) {
+        var chips = panelListEl.querySelectorAll(".ks-desc-chip");
+        for (var c = 0; c < chips.length; c++) {
+          chips[c].style.display = "";
+        }
+        panelVisibleCount = panelMatches.length;
+        return;
+      }
 
       if (panelMatches.length > 0 && document.body.contains(panelEl) && panelEl.offsetWidth > 0) {
         panelVisibleCount = trimChipsToMaxRows(panelListEl, maxRows);
@@ -1223,60 +2082,56 @@
 
     function refresh() {
       panelQueryState = extractQueryAtCaret(textarea);
-      panelMatches = findMatchingPhrases(panelQueryState);
+      panelMatches = findMatchingPhrases(
+        panelQueryState,
+        panelEditMode ? MAX_SUGGESTIONS_EDIT : MAX_SUGGESTIONS_IDLE
+      );
       panelSaveBoxBtn.disabled = (textarea.value || "").trim().length === 0;
+      renderPanelPinnedRow();
       renderAndTrimPanelChips();
     }
 
     panelSaveBoxBtn.addEventListener("mousedown", function (e) {
       e.preventDefault();
+      clearPanelResetConfirm();
       var currentVal = (textarea.value || "").trim();
       if (!currentVal) return;
-      panelAddOpen = true;
-      panelAddFormEl.style.display = "flex";
-      panelPhraseInput.value = currentVal;
-      panelKeywordsInput.value = "";
-      panelKeywordsInput.focus();
+      panelFormCtrl.openAdd("phrase", currentVal, true);
     });
 
     panelAddToggleBtn.addEventListener("mousedown", function (e) {
       e.preventDefault();
-      panelAddOpen = !panelAddOpen;
-      panelAddFormEl.style.display = panelAddOpen ? "flex" : "none";
-      if (panelAddOpen) {
-        if (panelQueryState && panelQueryState.hasKhmer && !panelPhraseInput.value) {
-          panelPhraseInput.value = panelQueryState.rawQuery;
-        }
-        panelPhraseInput.focus();
+      clearPanelResetConfirm();
+      if (panelFormCtrl.isOpen()) {
+        panelFormCtrl.close(true);
       } else {
-        textarea.focus();
+        var initialText =
+          panelQueryState && panelQueryState.hasKhmer ? panelQueryState.rawQuery : "";
+        panelFormCtrl.openAdd("phrase", initialText, false);
       }
     });
 
-    panelSavePhraseBtn.addEventListener("click", function () {
-      var phraseVal = panelPhraseInput.value.trim();
-      if (!phraseVal) return;
-      addOrUpdatePhrase(phraseVal, panelKeywordsInput.value.trim(), true);
-      panelPhraseInput.value = "";
-      panelKeywordsInput.value = "";
-      panelAddOpen = false;
-      panelAddFormEl.style.display = "none";
+    panelEditToggleBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      panelEditMode = !panelEditMode;
+      syncPanelEditControls();
+      if (!panelEditMode && panelFormCtrl.getEditingTarget()) {
+        panelFormCtrl.close(false);
+      }
       refresh();
-      textarea.focus();
     });
 
-    panelAddFormEl.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        e.stopPropagation();
-        panelSavePhraseBtn.click();
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        panelAddOpen = false;
-        panelAddFormEl.style.display = "none";
-        textarea.focus();
+    panelResetBtn.addEventListener("mousedown", function (e) {
+      e.preventDefault();
+      if (!panelResetConfirm) {
+        panelResetConfirm = true;
+        panelResetBtn.textContent = "Confirm?";
+        panelResetBtn.className = "ks-desc-btn ks-desc-btn-danger";
+        return;
       }
+      clearPanelResetConfirm();
+      panelFormCtrl.close(false);
+      resetAllDefaults();
     });
 
     function onTextareaInput() {
@@ -1327,6 +2182,7 @@
     }
 
     function onWindowResize() {
+      if (panelEditMode) return;
       if (!document.body.contains(panelEl) || panelEl.offsetWidth === 0) return;
       panelVisibleCount = trimChipsToMaxRows(panelListEl, maxRows);
       if (panelVisibleCount > 0 && panelSelectedIndex >= panelVisibleCount) {
@@ -1340,6 +2196,7 @@
     textarea.addEventListener("keyup", onTextareaKeyup);
     textarea.addEventListener("keydown", onTextareaKeydown);
     window.addEventListener("resize", onWindowResize);
+    var unsubscribeData = subscribeDataChange(refresh);
 
     function destroy() {
       textarea.removeEventListener("input", onTextareaInput);
@@ -1347,6 +2204,7 @@
       textarea.removeEventListener("keyup", onTextareaKeyup);
       textarea.removeEventListener("keydown", onTextareaKeydown);
       window.removeEventListener("resize", onWindowResize);
+      unsubscribeData();
     }
 
     refresh();

@@ -21,7 +21,7 @@ export default function PrivacyPolicyPage() {
             </h1>
           </div>
           <span className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300">
-            Last Updated: 2026-12-09
+            Last Updated: 2026-12-10
           </span>
         </div>
 
@@ -56,12 +56,14 @@ export default function PrivacyPolicyPage() {
               3. Local Browser Storage Only
             </h2>
             <p>
-              Custom Khmer waiting phrases and your preferred 80mm font size are stored exclusively
-              on your own device inside browser{" "}
+              Custom top quick tags, Khmer waiting phrases, deleted-default markers, and your preferred
+              80mm font size are stored exclusively on your own device inside browser{" "}
               <code className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-200">
                 localStorage
               </code>{" "}
-              (<code className="rounded bg-slate-800 px-1 py-0.5">ks_desc_phrases_v1</code>,{" "}
+              (<code className="rounded bg-slate-800 px-1 py-0.5">ks_desc_pinned_tags_v1</code>,{" "}
+              <code className="rounded bg-slate-800 px-1 py-0.5">ks_desc_phrases_v1</code>,{" "}
+              <code className="rounded bg-slate-800 px-1 py-0.5">ks_desc_deleted_phrases_v1</code>,{" "}
               <code className="rounded bg-slate-800 px-1 py-0.5">ks_driver_print_presets_v1</code>,
               and{" "}
               <code className="rounded bg-slate-800 px-1 py-0.5">ks_driver_print_font_size_v2</code>
