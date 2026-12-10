@@ -7,7 +7,7 @@ Paste any supported booking message into the single **Input Booking Information*
 > **Pending / Next Tasks:**
 > - **BookMeBus Departure List / Seat-Grid Features (API Discovered & Verified):** Exact UI path and JSON endpoints are documented below—ready to build BookMeBus occupied-seat conflict info, an in-app seat grid, or 1-click full-van Driver Sheets.
 > - **Kimseng Live Table Improvements (Identified):** Increase `fetchLiveTransactions` row limit above `30` individual seat rows (so 14–15 seat van bookings don't push recent 1–2 seat bookings off the list), show `bookingNo` in the success banner, and keep live refresh aligned.
-> - **Khmer `SLY` Booking Support (Deferred):** See [`TODO.md`](./TODO.md) for message samples, open business-rule questions, and the cross-device continuation checklist.
+> - **Khmer `SLY` Booking Support (Deferred):** Pending confirmation of target portal(s), auto-seat selection, and agency/description/note rules.
 
 ---
 
@@ -54,7 +54,7 @@ No manual portal switcher or format selector is needed. Pasting single, multi-bl
 | **Telegram Booking** (`--- [NEW BOOKING FROM ] ---`, `<Departure>`, `<Seat Number>`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s); uses Kimseng defaults | **Kimseng Express** |
 | **BookMeBus Reservation Detail** (`Reservation No....`, `Direction`, `Departure date`, `Departure time`, `Seat(s)` e.g. `VIP VAN (8)`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s) (`"8"`); uses Kimseng defaults | **Kimseng Express** |
 | **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `Channel:`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>`; `Channel: Kimseng - WEB` → Agency **WEB KS** (`8135`), Description `WEB <Ticket ID>` | **BookMeBus** |
-| **redBus Notification** (`New Ticket Booked on redBus`, `Phone:`, `PNR:`) | Extracts `PNR` and client `Phone` (ignoring `Boarding Point Contact`), looks up `R-<PNR>` on BookMeBus, and updates `contact_phone` via 3 direct HTTP calls (`< 3s`) | **BookMeBus (Edit Phone)** |
+| **redBus Notification** (`New Ticket Booked on redBus`, `Phone:`, `PNR:`) | Extracts `PNR` and client `Phone` (ignoring `Boarding Point Contact`), looks up bare numeric `<PNR>` on BookMeBus (without `R-`, since BookMeBus search does not match the `R-` prefix), and updates `contact_phone` via 3 direct HTTP calls (`~1.5s`) | **BookMeBus (Edit Phone)** |
 
 ### 2. Execution Controls & Shortcuts
 - **Execute Task** primary button:
@@ -73,7 +73,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - Selects `Ticket type = Agency` (`SUNWAY` or `SIMA`) and sets Description (`SUNWAY KS...` / `SIMA KS...`).
 - **Cambodia numbers** (`+855...`, `0...`) are filled directly into Mobile number and held.
 - **Foreign numbers** (non-`+855`) initially hold using **`012786000`**, then immediately update the held ticket's phone number to the customer's original international number.
-- **redBus Phone Update (`taskType: "edit_phone"`):** Searches `R-<PNR>` directly, preserves existing reservation fields (`description`, `email`, `secondary_contact_phone`, `pickup_*`, `departure_time`), updates `contact_phone` to the client's number, and submits in 3 direct HTTP calls (`< 3s`).
+- **redBus Phone Update (`taskType: "edit_phone"`):** Searches bare numeric `<PNR>` (without `R-`, since BookMeBus search requires digits only), preserves existing reservation fields (`description`, `email`, `secondary_contact_phone`, `pickup_*`, `departure_time`), updates `contact_phone` to the client's number, and submits in 3 direct HTTP calls (`~1.5s`, live-verified end-to-end with `contact_phone` persistence check).
 
 ### 5. Live Activity, Persistent History & Multi-Staff Team Storage
 - **Kimseng Live**, **BookMeBus Live**, and merged **Booking Queue** tabs.
@@ -124,7 +124,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
   - `src/components/extension-download-modal.tsx` — Team installer modal (`Save Extension Folder` via `showDirectoryPicker` + ZIP fallback)
   - `src/components/transaction-list.tsx` & `src/components/bookmebus-transaction-list.tsx` — Live portal transaction lists
-  - `chrome-extension/` (`manifest.json` v1.2.6, `driver-print.js`, `description-autocomplete.js`, `styles.css`, `README.md`) — BookMeBus 80mm Driver Print + Khmer Wait Words Description autocomplete extension
+  - `chrome-extension/` (`manifest.json` v1.2.9, `driver-print.js`, `description-autocomplete.js`, `styles.css`, `README.md`) — BookMeBus 80mm Driver Print + Khmer Wait Words Description autocomplete extension
 
 ---
 
@@ -149,10 +149,14 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ---
 
-## Current Session Status (2026-12-09)
+## Current Session Status (2026-12-10)
 
+- **redBus Fast BookMeBus Phone Update (Live-Verified `2026-12-10`):**
+  - Auto-detects redBus notifications, strips any `R-` prefix and searches bare numeric `<PNR>` on BookMeBus (`query_param=<PNR>`), ignores company `Boarding Point Contact` numbers, preserves all existing reservation fields, and updates `contact_phone` via 3 direct HTTP calls (`~1.5s`).
+  - Live-tested and verified end-to-end on `2026-12-10` against PNR `20991442` (`1.49s`, post-update re-read confirmed exact `contact_phone` persistence).
+  - **Neon Postgres (`neondb`) status:** All new redBus fields (`taskType`, `passengerName`, `refNo`) are stored inside the existing `ks_bookmebus_bookings.payload` `JSONB` column, so **no Neon Postgres schema or data migration is required**.
 - **Deployment & Persistence:** Deployed on **Vercel (`sin1`)** with **Neon Postgres** (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state` + hourly auto-prune) and per-browser session isolation via `ks_device_id` ([`DEPLOY_VERCEL.md`](./DEPLOY_VERCEL.md)).
-- **80mm Driver Ticket Printing & Khmer Description Autocomplete (`chrome-extension/` v1.2.6):**
+- **80mm Driver Ticket Printing & Khmer Description Autocomplete (`chrome-extension/` v1.2.9):**
   - Distributed via the **Print Extension** button in the KS BOT header (`/api/extension/download` folder-save + ZIP fallback); redundant in-app `Print 80mm` buttons were removed from the BookMeBus Live table.
   - Added `description-autocomplete.js` (`v1.2.6`) for a live **Khmer Wait Words** autocomplete overlay below BookMeBus's **Description** box (route-categorized phrases, pinned quick tags, `Tab`/click insertion, `+ Add Word` / `+ Save Box`).
   - Added direct **Open on Kimseng ↗** / **Open on BookMeBus ↗** links and clickable departure times across all live transactions and queue cards.
@@ -160,4 +164,4 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - All extension and autocomplete preferences (`ks_desc_phrases_v1`, `ks_driver_print_presets_v1`, `ks_driver_print_font_size_v2`) are stored client-side in browser `localStorage`, so **no Neon Postgres schema or data migration is required**.
 - **BookMeBus Departure List / Seat-Grid Investigation:** Completed (`2026-12-05`) — exact UI path and `/admin/seat_layouts.json?...&trip_check_in=1` API schema verified against live data.
 - **Kimseng Live Improvements:** Root-caused (`limit=30` seat-row cap and banner/refresh ordering); ready to implement when requested.
-- **Khmer `SLY` Support ([`TODO.md`](./TODO.md)):** Still deferred pending confirmation of target portal(s), auto-seat selection, and agency/description/note rules.
+- **Khmer `SLY` Support:** Still deferred pending confirmation of target portal(s), auto-seat selection, and agency/description/note rules.

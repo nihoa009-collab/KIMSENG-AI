@@ -843,52 +843,49 @@ async function findReservationObfuscatedIdByPnrHttp(
   session: BookMeBusSessionData,
   pnrDigits: string
 ): Promise<{ ok: boolean; obfuscatedId?: string; authExpired?: boolean; error?: string }> {
-  const candidates = [pnrDigits, `R-${pnrDigits}`];
+  // BookMeBus reservation search matches bare PNR digits only (searching with "R-" returns no matches).
+  const searchUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
+    pnrDigits
+  )}`;
+  const res = await fetch(searchUrl, {
+    headers: { Cookie: cookieHeader(session.cookies) },
+    redirect: "manual",
+    signal: AbortSignal.timeout(10000),
+  });
 
-  for (const query of candidates) {
-    const searchUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
-      query
-    )}`;
-    const res = await fetch(searchUrl, {
-      headers: { Cookie: cookieHeader(session.cookies) },
-      redirect: "manual",
-      signal: AbortSignal.timeout(10000),
-    });
+  if (isAuthRedirectOrDenied(res)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  }
 
-    if (isAuthRedirectOrDenied(res)) {
-      return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  if (res.status >= 300 && res.status < 400) {
+    const loc = res.headers.get("location") ?? "";
+    const locMatch = loc.match(/\/reservations\/([A-Za-z0-9_-]{6,})/i);
+    if (locMatch?.[1] && !/^(new|edit)$/i.test(locMatch[1])) {
+      return { ok: true, obfuscatedId: locMatch[1] };
     }
+    return { ok: false, error: `Reservation R-${pnrDigits} was not found on BookMeBus.` };
+  }
 
-    if (res.status >= 300 && res.status < 400) {
-      const loc = res.headers.get("location") ?? "";
-      const locMatch = loc.match(/\/reservations\/([A-Za-z0-9_-]{6,})/i);
-      if (locMatch?.[1] && !/^(new|edit)$/i.test(locMatch[1])) {
-        return { ok: true, obfuscatedId: locMatch[1] };
-      }
-      continue;
-    }
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: `Failed to search reservation R-${pnrDigits} (HTTP ${res.status}).`,
+    };
+  }
 
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: `Failed to search reservation R-${pnrDigits} (HTTP ${res.status}).`,
-      };
-    }
+  const html = await res.text();
+  const rows = parseReservationsHtml(html);
+  const exactRow =
+    rows.find((r) => r.reservationNo === `R-${pnrDigits}` && r.obfuscatedId) ??
+    rows.find((r) => r.obfuscatedId);
 
-    const html = await res.text();
-    const rows = parseReservationsHtml(html);
-    const exactRow =
-      rows.find((r) => r.reservationNo === `R-${pnrDigits}` && r.obfuscatedId) ??
-      rows.find((r) => r.obfuscatedId);
+  if (exactRow?.obfuscatedId) {
+    return { ok: true, obfuscatedId: exactRow.obfuscatedId };
+  }
 
-    if (exactRow?.obfuscatedId) {
-      return { ok: true, obfuscatedId: exactRow.obfuscatedId };
-    }
-
-    const hrefMatch = html.match(/href="[^"]*\/reservations\/([A-Za-z0-9_-]{8,})[^"]*"/i);
-    if (hrefMatch?.[1] && !/^(new|edit)$/i.test(hrefMatch[1])) {
-      return { ok: true, obfuscatedId: hrefMatch[1] };
-    }
+  const hrefMatch = html.match(/href="[^"]*\/reservations\/([A-Za-z0-9_-]{8,})[^"]*"/i);
+  if (hrefMatch?.[1] && !/^(new|edit)$/i.test(hrefMatch[1])) {
+    return { ok: true, obfuscatedId: hrefMatch[1] };
   }
 
   return { ok: false, error: `Reservation R-${pnrDigits} was not found on BookMeBus.` };
