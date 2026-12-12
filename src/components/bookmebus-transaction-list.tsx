@@ -1,6 +1,10 @@
 "use client";
 
-import { buildBookMeBusSellTicketsUrlFromLiveRow } from "@/lib/bookmebus-parser";
+import Link from "next/link";
+import {
+  buildBoardingUrlFromLiveRow,
+  buildBookMeBusSellTicketsUrlFromLiveRow,
+} from "@/lib/bookmebus-parser";
 import { cn } from "@/lib/utils";
 import type { LiveBookMeBusTransaction } from "@/types/bookmebus";
 
@@ -14,6 +18,7 @@ interface BookMeBusTransactionListProps {
   isConnected: boolean;
   onOpenLogin: () => void;
   onRestoreAll: () => void;
+  onOpenBoardingFromRow?: (trip: string, depart: string) => void;
 }
 
 export function BookMeBusTransactionList({
@@ -26,6 +31,7 @@ export function BookMeBusTransactionList({
   isConnected,
   onOpenLogin,
   onRestoreAll,
+  onOpenBoardingFromRow,
 }: BookMeBusTransactionListProps) {
   if (!isConnected && transactions.length === 0) {
     return (
@@ -101,6 +107,7 @@ export function BookMeBusTransactionList({
               const isPaid = /paid/i.test(tx.status);
               const openSeatsUrl =
                 tx.sellTicketsUrl || buildBookMeBusSellTicketsUrlFromLiveRow(tx.trip, tx.depart);
+              const boardingUrl = buildBoardingUrlFromLiveRow(tx.trip, tx.depart);
 
               return (
                 <tr
@@ -189,6 +196,24 @@ export function BookMeBusTransactionList({
                     >
                       Open on BookMeBus ↗
                     </a>
+                    <div>
+                      {onOpenBoardingFromRow ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenBoardingFromRow(tx.trip, tx.depart)}
+                          className="mt-0.5 inline-block font-sans text-[11px] font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                        >
+                          Boarding List →
+                        </button>
+                      ) : (
+                        <Link
+                          href={boardingUrl}
+                          className="mt-0.5 inline-block font-sans text-[11px] font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                        >
+                          Tablet Boarding ↗
+                        </Link>
+                      )}
+                    </div>
                   </td>
                 </tr>
               );

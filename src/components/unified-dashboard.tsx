@@ -1,16 +1,19 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { BoardingWorkspace } from "@/components/boarding-workspace";
 import { BookingCard } from "@/components/booking-card";
 import { BookMeBusCard } from "@/components/bookmebus-card";
 import { BookMeBusTransactionList } from "@/components/bookmebus-transaction-list";
 import { ExtensionDownloadModal } from "@/components/extension-download-modal";
 import { TransactionList } from "@/components/transaction-list";
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
-import { BOOKMEBUS_BASE_URL } from "@/constants/bookmebus";
+import { BOOKMEBUS_BASE_URL, resolveBookMeBusLocationId } from "@/constants/bookmebus";
 import { KIMSENG_BASE_URL } from "@/constants/routes";
+import { buildBoardingUrlFromLiveRow } from "@/lib/bookmebus-parser";
 import type { DatabaseStorageStats, PruneDatabaseResult } from "@/lib/db";
 import { detectInputSummary } from "@/lib/input-detector";
+import { normalizeDepartureTime } from "@/lib/parser";
 import { cn } from "@/lib/utils";
 import type { BookingQueueItem, LiveKimsengTransaction } from "@/types/booking";
 import type {
@@ -40,6 +43,7 @@ export interface UnifiedDashboardProps {
     initialTransactionsError: string | null;
   };
   initialDbStats?: DatabaseStorageStats;
+  initialTodayDates: { bookmebusDate: string; isoDate: string };
 }
 
 type MergedQueueEntry =
@@ -50,7 +54,17 @@ export function UnifiedDashboard({
   kimsengProps,
   bookMeBusProps,
   initialDbStats,
+  initialTodayDates,
 }: UnifiedDashboardProps) {
+  const [activeTopView, setActiveTopView] = useState<"booking" | "boarding">("booking");
+  const [boardingNav, setBoardingNav] = useState(() => ({
+    originId: 1,
+    destinationId: 6,
+    bookmebusDate: initialTodayDates.bookmebusDate,
+    isoDate: initialTodayDates.isoDate,
+    timeHint: "",
+    keyNonce: 0,
+  }));
   const [rawText, setRawText] = useState("");
   const [dryRun, setDryRun] = useState(false);
   const [showBrowser, setShowBrowser] = useState(false);
@@ -1030,6 +1044,37 @@ export function UnifiedDashboard({
     }
   };
 
+  const openBoardingFromRow = useCallback(
+    (trip: string, depart: string) => {
+      const url = buildBoardingUrlFromLiveRow(trip, depart);
+      const query = url.includes("?") ? url.split("?")[1] : "";
+      const params = new URLSearchParams(query);
+
+      const parts = trip
+        .split(/\s*(?:→|->|—|–|-|\bto\b)\s*/i)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const parsedOrigin = Number(params.get("origin")) || (parts[0] ? resolveBookMeBusLocationId(parts[0]) : null) || 1;
+      const parsedDest = Number(params.get("destination")) || (parts[1] ? resolveBookMeBusLocationId(parts[1]) : null) || 6;
+      const parsedDate = params.get("date") || initialTodayDates.bookmebusDate;
+      const dmy = parsedDate.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      const parsedIso = dmy ? `${dmy[3]}-${dmy[2]}-${dmy[1]}` : initialTodayDates.isoDate;
+      const rawTime = params.get("time") || "";
+      const parsedTime = rawTime ? normalizeDepartureTime(rawTime) : "";
+
+      setBoardingNav((prev) => ({
+        originId: parsedOrigin,
+        destinationId: parsedDest,
+        bookmebusDate: parsedDate,
+        isoDate: parsedIso,
+        timeHint: parsedTime,
+        keyNonce: prev.keyNonce + 1,
+      }));
+      setActiveTopView("boarding");
+    },
+    [initialTodayDates.bookmebusDate, initialTodayDates.isoDate]
+  );
+
   const executeButtonClass = dryRun
     ? "bg-teal-600 hover:bg-teal-700"
     : detectedSummary.kimsengChunks.length === 0 && detectedSummary.bookmebusChunks.length > 0
@@ -1148,6 +1193,23 @@ export function UnifiedDashboard({
               Print Extension
             </button>
 
+            {/* Live Boarding List Toggle Button */}
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTopView((prev) => (prev === "boarding" ? "booking" : "boarding"))
+              }
+              title="Toggle live passenger boarding list with virtual stylus notes"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
+                activeTopView === "boarding"
+                  ? "border-emerald-600 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                  : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950/90"
+              )}
+            >
+              {activeTopView === "boarding" ? "✓ Boarding List" : "Boarding List"}
+            </button>
+
             {/* Neon DB Storage Meter + Manual Prune */}
             {dbStats?.configured && (
               <div
@@ -1213,7 +1275,30 @@ export function UnifiedDashboard({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
+        {activeTopView === "boarding" ? (
+          <BoardingWorkspace
+            key={boardingNav.keyNonce}
+            embedded
+            onCloseEmbedded={() => setActiveTopView("booking")}
+            onExternalOpenLogin={openBmbLoginModal}
+            initialGrid={null}
+            initialAnnotations={null}
+            initialAuthStatus={bmbAuth}
+            initialOriginId={boardingNav.originId}
+            initialDestinationId={boardingNav.destinationId}
+            initialBookmebusDate={boardingNav.bookmebusDate}
+            initialIsoDate={boardingNav.isoDate}
+            initialTimeHint={boardingNav.timeHint}
+            initialDemoMode={
+              !(
+                bmbAuth.hasSavedSession ||
+                bmbAuth.hasSavedCredentials ||
+                bmbAuth.hasEnvCredentials
+              )
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
           {/* Left Column: Unified Auto-Detect Input Box */}
           <section className="md:col-span-5">
             <form
@@ -1453,6 +1538,7 @@ export function UnifiedDashboard({
                     isConnected={bmbAuth.hasSavedSession || bmbAuth.hasSavedCredentials}
                     onOpenLogin={openBmbLoginModal}
                     onRestoreAll={() => void handleRestoreBmbTx()}
+                    onOpenBoardingFromRow={openBoardingFromRow}
                   />
                 </div>
               )}
@@ -1600,7 +1686,8 @@ export function UnifiedDashboard({
               )}
             </div>
           </section>
-        </div>
+          </div>
+        )}
       </main>
 
       {/* Kimseng Express Login Modal */}

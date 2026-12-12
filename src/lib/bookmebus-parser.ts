@@ -188,6 +188,35 @@ export function buildBookMeBusSellTicketsUrlFromLiveRow(trip: string, depart: st
   return buildBookMeBusSellTicketsUrl(bookmebusDate, fromId, toId);
 }
 
+/**
+ * Builds an in-app /boarding URL for the given live reservation row's route, date, and time.
+ */
+export function buildBoardingUrlFromLiveRow(trip: string, depart: string): string {
+  const parts = trip
+    .split(/\s*(?:→|->|—|–|-|\bto\b)\s*/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const fromId = parts.length >= 2 ? resolveBookMeBusLocationId(parts[0]) : null;
+  const toId = parts.length >= 2 ? resolveBookMeBusLocationId(parts[1]) : null;
+  const bookmebusDate = extractBookMeBusDateFromLiveDepart(depart);
+  if (fromId === null || toId === null || !bookmebusDate) {
+    return "/boarding";
+  }
+  const params = new URLSearchParams({
+    origin: String(fromId),
+    destination: String(toId),
+    date: bookmebusDate,
+  });
+  const timeMatch = depart.match(/\b(\d{1,2}:\d{2}\s*(?:AM|PM))\b/i);
+  if (timeMatch?.[1]) {
+    const normalizedTime = normalizeDepartureTime(timeMatch[1]);
+    if (normalizedTime) {
+      params.set("time", normalizedTime);
+    }
+  }
+  return `/boarding?${params.toString()}`;
+}
+
 function parseBookMeBusDate(rawDate: string): {
   bookmebusDate: string;
   isoDate: string;

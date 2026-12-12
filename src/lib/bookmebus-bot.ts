@@ -23,6 +23,12 @@ import type {
   BookMeBusQueueItem,
   LiveBookMeBusTransaction,
 } from "@/types/bookmebus";
+import type {
+  BoardingGridResponse,
+  BoardingSeatData,
+  BoardingSeatStatus,
+  BoardingTripOption,
+} from "@/types/boarding";
 
 const BASE_RUNTIME_DIR =
   process.env.VERCEL === "1" ? path.join(os.tmpdir(), "ks-bot") : process.cwd();
@@ -2021,5 +2027,447 @@ export async function fetchBookMeBusPrintData(
       message:
         error instanceof Error ? error.message : "Failed to load BookMeBus print data.",
     };
+  }
+}
+
+interface BmbBoardingRawCell extends BmbSeatCell {
+  reservation_status?: string | null;
+  reservation_number?: string | number | null;
+  reservation_token?: string | null;
+  related_seats?: string | null;
+  name?: string | null;
+  readable_nationality?: string | null;
+  contact_phone?: string | null;
+  secondary_contact_phone?: string | null;
+  contact_email?: string | null;
+  reservation_issuer?: string | null;
+  reservation_ticket_type?: string | null;
+  reservation_agency_name?: string | null;
+  reservation_pickup_address?: string | null;
+  reservation_pickup_note?: string | null;
+  reservation_description?: string | null;
+  reservation_journey_code?: string | null;
+  reservation_created_at?: string | null;
+}
+
+interface BmbBoardingLayoutResponse {
+  attributes?: {
+    stop_times?: Array<{
+      id: number;
+      is_last_stop?: boolean | null;
+      stop?: { id?: number; name?: string };
+      layouts?: Record<string, Array<Array<BmbBoardingRawCell | null>>>;
+    }>;
+    layouts?: Record<string, Record<string, Array<Array<BmbBoardingRawCell | null>>>>;
+    trip_check_in?: {
+      plate_number?: string | null;
+      state?: string | null;
+    } | null;
+  };
+}
+
+function toIsoDateFromBookMeBusDate(bookmebusDate: string): string {
+  const m = bookmebusDate.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return "";
+  return `${m[3]}-${m[2]}-${m[1]}`;
+}
+
+function extractSeatGridAndVehicle(
+  layoutJson: BmbBoardingLayoutResponse,
+  fromStopId: number
+): {
+  vehicleType: string;
+  grid: Array<Array<BmbBoardingRawCell | null>>;
+} {
+  const topLayouts = layoutJson.attributes?.layouts;
+  const stopTimes = layoutJson.attributes?.stop_times ?? [];
+
+  const stopTimeMatch =
+    stopTimes.find((st) => st.stop?.id === fromStopId && st.layouts && !st.is_last_stop) ??
+    stopTimes.find((st) => st.layouts && Object.keys(st.layouts).length > 0 && !st.is_last_stop);
+
+  const cellByLabel = new Map<string, BmbBoardingRawCell>();
+  if (stopTimeMatch?.layouts) {
+    for (const rows of Object.values(stopTimeMatch.layouts)) {
+      for (const row of rows) {
+        for (const cell of row) {
+          if (cell?.label) {
+            cellByLabel.set(cell.label.trim(), cell);
+          }
+        }
+      }
+    }
+  }
+
+  let primaryVehicle = "";
+  let primaryGrid: Array<Array<BmbBoardingRawCell | null>> = [];
+
+  if (topLayouts && Object.keys(topLayouts).length > 0) {
+    const stopLayouts =
+      topLayouts[String(fromStopId)] ?? topLayouts[Object.keys(topLayouts)[0]];
+    if (stopLayouts && Object.keys(stopLayouts).length > 0) {
+      primaryVehicle = Object.keys(stopLayouts)[0];
+      primaryGrid = stopLayouts[primaryVehicle] ?? [];
+    }
+  }
+
+  if (primaryGrid.length === 0 && stopTimeMatch?.layouts) {
+    const vehKeys = Object.keys(stopTimeMatch.layouts);
+    if (vehKeys.length > 0) {
+      primaryVehicle = vehKeys[0];
+      primaryGrid = stopTimeMatch.layouts[primaryVehicle] ?? [];
+    }
+  }
+
+  const mergedGrid = primaryGrid.map((row) =>
+    row.map((cell) => {
+      if (!cell || !cell.label) return cell;
+      const fromStopTime = cellByLabel.get(cell.label.trim());
+      if (!fromStopTime) return cell;
+      return { ...fromStopTime, ...cell };
+    })
+  );
+
+  return {
+    vehicleType: primaryVehicle || "VIP VAN",
+    grid: mergedGrid,
+  };
+}
+
+function mapRawCellToBoardingSeat(
+  cell: BmbBoardingRawCell,
+  rowIndex: number,
+  colIndex: number
+): BoardingSeatData {
+  const label = String(cell.label ?? "").trim();
+  const rawStatus = Number(cell.status ?? 0);
+  const resStatusRaw = String(cell.reservation_status ?? "").trim().toLowerCase();
+  const reservationNumber = String(cell.reservation_number ?? "")
+    .trim()
+    .replace(/^R-/i, "");
+
+  let status: BoardingSeatStatus = "blank";
+  if (rawStatus === 0 && !reservationNumber) {
+    status = "blank";
+  } else if (resStatusRaw.includes("hold") || rawStatus === 2) {
+    status = "on_hold";
+  } else if (resStatusRaw.includes("paid") || rawStatus === 1 || Boolean(reservationNumber)) {
+    status = "paid";
+  } else {
+    status = "blocked";
+  }
+
+  const natRaw = String(cell.readable_nationality ?? cell.nationality ?? "").trim();
+  const natCode = !natRaw
+    ? ""
+    : /cambodia|khmer|^k$/i.test(natRaw)
+      ? "K"
+      : "F";
+
+  const genRaw = String(cell.gender ?? "").trim();
+  const genCode = !genRaw
+    ? ""
+    : /^f|female/i.test(genRaw)
+      ? "F"
+      : /^m|male/i.test(genRaw)
+        ? "M"
+        : "";
+
+  const reservationBadgeCode = reservationNumber
+    ? [reservationNumber, natCode, genCode].filter(Boolean).join("-")
+    : "";
+
+  const ticketTypeRaw = String(cell.reservation_ticket_type ?? "").trim();
+  const agencyNameRaw = String(cell.reservation_agency_name ?? "").trim();
+  const ticketType =
+    agencyNameRaw &&
+    ticketTypeRaw &&
+    !ticketTypeRaw.toLowerCase().includes(agencyNameRaw.toLowerCase())
+      ? `${ticketTypeRaw} (${agencyNameRaw})`
+      : ticketTypeRaw || agencyNameRaw;
+
+  const token = String(cell.reservation_token ?? "").trim();
+  const reservationUrl = token
+    ? `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(token)}?cur_code=usd`
+    : reservationNumber
+      ? `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
+          reservationNumber
+        )}`
+      : "";
+
+  const passengerName = String(cell.name ?? "").trim();
+  const phone = String(cell.contact_phone ?? "").trim();
+  const secondaryPhone = String(cell.secondary_contact_phone ?? "").trim();
+  const email = String(cell.contact_email ?? "").trim();
+  const issuer = String(cell.reservation_issuer ?? "").trim();
+  const createdAt = String(cell.reservation_created_at ?? "").trim();
+  const description = String(cell.reservation_description ?? "").trim();
+  const pickupAddress = String(cell.reservation_pickup_address ?? "").trim();
+  const pickupNote = String(cell.reservation_pickup_note ?? "").trim();
+  const direction = String(cell.reservation_journey_code ?? "").trim();
+  const relatedSeats = String(cell.related_seats ?? "").trim();
+  const reservationStatusText =
+    resStatusRaw || (status === "paid" ? "paid" : status === "on_hold" ? "on_hold" : "");
+
+  const fingerprint = [
+    status,
+    reservationNumber,
+    passengerName,
+    phone,
+    description,
+    pickupAddress,
+    pickupNote,
+    reservationStatusText,
+  ].join("|");
+
+  return {
+    label,
+    rowIndex,
+    colIndex,
+    status,
+    rawStatus,
+    reservationNumber,
+    reservationBadgeCode,
+    reservationUrl,
+    passengerName,
+    gender: genRaw,
+    nationality: natRaw,
+    phone,
+    secondaryPhone,
+    email,
+    issuer,
+    createdAt,
+    ticketType,
+    description,
+    pickupAddress,
+    pickupNote,
+    direction,
+    reservationStatusText,
+    relatedSeats,
+    fingerprint,
+  };
+}
+
+/**
+ * Fetches live BookMeBus trips and 2D seat layout for a route/date/departure (for Tablet Boarding Sheet).
+ */
+export async function fetchBookMeBusBoardingGrid(params: {
+  originId: number;
+  destinationId: number;
+  bookmebusDate: string;
+  tripId?: number | null;
+  departureTime?: string | null;
+  deviceId?: string | null;
+}): Promise<BoardingGridResponse> {
+  const { originId, destinationId, bookmebusDate, tripId, departureTime, deviceId } = params;
+  const isoDate = toIsoDateFromBookMeBusDate(bookmebusDate);
+  const originName = getBookMeBusLocationName(originId);
+  const destinationName = getBookMeBusLocationName(destinationId);
+  const sellTicketsUrl = buildBookMeBusSellTicketsUrl(bookmebusDate, originId, destinationId);
+  const fetchedAt = new Date().toISOString();
+
+  const emptyResponse = (
+    authenticated: boolean,
+    ok: boolean,
+    message?: string
+  ): BoardingGridResponse => ({
+    ok,
+    authenticated,
+    message,
+    originId,
+    destinationId,
+    originName,
+    destinationName,
+    bookmebusDate,
+    isoDate,
+    trips: [],
+    selectedTrip: null,
+    vehicleType: "VIP VAN",
+    plateNumber: "",
+    checkInState: "",
+    rows: 0,
+    cols: 4,
+    cells: [],
+    sellTicketsUrl,
+    fetchedAt,
+  });
+
+  if (!isoDate) {
+    return emptyResponse(true, false, "Invalid date format (expected DD/MM/YYYY).");
+  }
+
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
+  const auth = await ensureSession(deviceId);
+  if (!auth.ok) {
+    return emptyResponse(false, false, auth.message);
+  }
+
+  let session = auth.session;
+
+  try {
+    const tripsUrl = `${BOOKMEBUS_BASE_URL}/admin/lite_trip_availabilities.json?on_date=${encodeURIComponent(
+      bookmebusDate
+    )}&origin_id=${originId}&destination_id=${destinationId}&cur_code=usd&round_trip=false`;
+
+    let tripsRes = await fetch(tripsUrl, {
+      headers: {
+        Cookie: cookieHeader(session.cookies),
+        Accept: "application/json",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (isAuthRedirectOrDenied(tripsRes)) {
+      clearCachedSession(scopeKey);
+      const refreshed = await refreshSessionOrRelogin(session, deviceId);
+      if (!refreshed.ok) {
+        return emptyResponse(false, false, refreshed.message);
+      }
+      session = refreshed.session;
+      tripsRes = await fetch(tripsUrl, {
+        headers: {
+          Cookie: cookieHeader(session.cookies),
+          Accept: "application/json",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(12000),
+      });
+    }
+
+    if (!tripsRes.ok) {
+      return emptyResponse(true, false, `Failed to load BookMeBus trips (HTTP ${tripsRes.status}).`);
+    }
+
+    const tripsRaw = (await tripsRes.json()) as BmbTripResult[] | { data?: BmbTripResult[] };
+    const rawTrips = Array.isArray(tripsRaw) ? tripsRaw : (tripsRaw.data ?? []);
+
+    const trips: BoardingTripOption[] = rawTrips
+      .map((trip): BoardingTripOption | null => {
+        const attrs = trip.attributes;
+        if (!attrs) return null;
+        const stopTimes = attrs.stop_times ?? [];
+        const tId = Number(attrs.trip_id ?? trip.id);
+        const fStop = Number(attrs.from_stop_id ?? stopTimes[0]?.stop_id ?? stopTimes[0]?.stop?.id);
+        const tStop = Number(
+          attrs.to_stop_id ??
+            stopTimes[stopTimes.length - 1]?.stop_id ??
+            stopTimes[stopTimes.length - 1]?.stop?.id
+        );
+        if (!Number.isFinite(tId) || !Number.isFinite(fStop) || !Number.isFinite(tStop)) {
+          return null;
+        }
+        return {
+          tripId: tId,
+          fromStopId: fStop,
+          toStopId: tStop,
+          departureTime: getTripDepartureTime(trip) || "—",
+          vehicleName: attrs.vehicle_type?.name || "VIP VAN",
+          departureOver: Boolean(attrs.departure_over),
+          serviceAvailable: attrs.service_available !== false,
+        };
+      })
+      .filter((t): t is BoardingTripOption => t !== null);
+
+    if (trips.length === 0) {
+      return emptyResponse(
+        true,
+        true,
+        `No departures found on ${bookmebusDate} for ${originName} → ${destinationName}.`
+      );
+    }
+
+    const normalizedHintTime = departureTime ? normalizeDepartureTime(departureTime) : "";
+    const selectedTrip =
+      (tripId ? trips.find((t) => t.tripId === tripId) : undefined) ??
+      (normalizedHintTime
+        ? trips.find((t) => t.departureTime === normalizedHintTime)
+        : undefined) ??
+      trips.find((t) => !t.departureOver && t.serviceAvailable) ??
+      trips[0];
+
+    const layoutUrl = `${BOOKMEBUS_BASE_URL}/admin/seat_layouts.json?trip_id=${selectedTrip.tripId}&from_stop_id=${selectedTrip.fromStopId}&to_stop_id=${selectedTrip.toStopId}&on_date=${isoDate}&show_all_stops=true&trip_check_in=1`;
+
+    let layoutRes = await fetch(layoutUrl, {
+      headers: {
+        Cookie: cookieHeader(session.cookies),
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (isAuthRedirectOrDenied(layoutRes)) {
+      clearCachedSession(scopeKey);
+      const refreshed = await refreshSessionOrRelogin(session, deviceId);
+      if (!refreshed.ok) {
+        return emptyResponse(false, false, refreshed.message);
+      }
+      session = refreshed.session;
+      layoutRes = await fetch(layoutUrl, {
+        headers: {
+          Cookie: cookieHeader(session.cookies),
+          Accept: "application/json, text/javascript, */*; q=0.01",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(12000),
+      });
+    }
+
+    if (!layoutRes.ok) {
+      return {
+        ...emptyResponse(
+          true,
+          false,
+          `Failed to load seat layout (HTTP ${layoutRes.status}).`
+        ),
+        trips,
+        selectedTrip,
+      };
+    }
+
+    const layoutJson = (await layoutRes.json()) as BmbBoardingLayoutResponse;
+    const { vehicleType, grid } = extractSeatGridAndVehicle(layoutJson, selectedTrip.fromStopId);
+    const maxCols = grid.reduce((max, row) => Math.max(max, row.length), 0) || 4;
+
+    const cells: Array<Array<BoardingSeatData | null>> = grid.map((row, rowIndex) => {
+      const padded = [...row];
+      while (padded.length < maxCols) {
+        padded.push(null);
+      }
+      return padded.map((cell, colIndex) => {
+        if (!cell || !cell.label || !String(cell.label).trim()) return null;
+        return mapRawCellToBoardingSeat(cell, rowIndex, colIndex);
+      });
+    });
+
+    return {
+      ok: true,
+      authenticated: true,
+      originId,
+      destinationId,
+      originName,
+      destinationName,
+      bookmebusDate,
+      isoDate,
+      trips,
+      selectedTrip,
+      vehicleType: vehicleType || selectedTrip.vehicleName,
+      plateNumber: String(layoutJson.attributes?.trip_check_in?.plate_number ?? "").trim(),
+      checkInState: String(layoutJson.attributes?.trip_check_in?.state ?? "").trim(),
+      rows: cells.length,
+      cols: maxCols,
+      cells,
+      sellTicketsUrl,
+      fetchedAt,
+    };
+  } catch (error) {
+    return emptyResponse(
+      true,
+      false,
+      error instanceof Error ? error.message : "Failed to load BookMeBus boarding sheet."
+    );
   }
 }

@@ -335,6 +335,11 @@ export async function pruneDatabaseHistory(
       `,
       trimHiddenArrayInState("kimseng_tx_clear", "hiddenBookingIds"),
       trimHiddenArrayInState("bookmebus_tx_clear", "hiddenReservationNos"),
+      sql`
+        DELETE FROM ks_app_state
+        WHERE key LIKE 'boarding_sheet:%'
+          AND updated_at < NOW() - make_interval(days => ${retentionDays})
+      `,
     ]);
 
     globalForDb.__ksLastPruneAt = Date.now();

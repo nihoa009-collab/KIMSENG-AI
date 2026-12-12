@@ -19,9 +19,26 @@ import {
   listBookings,
 } from "@/lib/store";
 
+function getTodayCambodiaDates(): { bookmebusDate: string; isoDate: string } {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Phnom_Penh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(new Date());
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+  return {
+    bookmebusDate: `${day}/${month}/${year}`,
+    isoDate: `${year}-${month}-${day}`,
+  };
+}
+
 async function DashboardDataLoader() {
   await connection();
   const deviceId = await getDeviceIdFromServerCookies();
+  const todayDates = getTodayCambodiaDates();
   const [
     kimsengBookings,
     kimsengAuth,
@@ -82,6 +99,7 @@ async function DashboardDataLoader() {
           : (bmbTxResult.message ?? null),
       }}
       initialDbStats={dbStats}
+      initialTodayDates={todayDates}
     />
   );
 }

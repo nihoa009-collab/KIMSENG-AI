@@ -37,3 +37,7 @@ yarn-error.log*
 /data/
 .neon
 .vercel
+
+# generated chrome store build artifacts
+/chrome-store-assets/
+/chrome-extension.rar

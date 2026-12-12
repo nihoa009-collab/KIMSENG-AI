@@ -26,18 +26,21 @@ interface PortalShellProps {
     initialTransactionsError: string | null;
   };
   initialDbStats?: DatabaseStorageStats;
+  initialTodayDates: { bookmebusDate: string; isoDate: string };
 }
 
 export function PortalShell({
   kimsengProps,
   bookMeBusProps,
   initialDbStats,
+  initialTodayDates,
 }: PortalShellProps) {
   return (
     <UnifiedDashboard
       kimsengProps={kimsengProps}
       bookMeBusProps={bookMeBusProps}
       initialDbStats={initialDbStats}
+      initialTodayDates={initialTodayDates}
     />
   );
 }
