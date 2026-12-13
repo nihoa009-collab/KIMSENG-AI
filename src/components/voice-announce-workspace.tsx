@@ -9,6 +9,13 @@ import {
   type AnnouncementLanguageMode,
   type AnnouncementPreset,
 } from "@/lib/voice-announce";
+import type {
+  AzureEnglishVoiceName,
+  AzureKhmerVoiceName,
+  CloudVoiceEngine,
+  GeminiVoiceName,
+  PublicVoiceEngineStatus,
+} from "@/lib/voice-engine-config";
 import type { BoardingGridResponse, BoardingTripOption } from "@/types/boarding";
 import type { BookMeBusAuthStatus } from "@/types/bookmebus";
 
@@ -23,6 +30,9 @@ interface VoiceAnnounceWorkspaceProps {
   onCloseEmbedded?: () => void;
 }
 
+type VoiceSourceMode = "auto" | "cloud_neural" | "browser_natural" | "cloud_standard";
+type PaBoostLevel = 1 | 1.65 | 2.2;
+
 type PlaybackStage =
   | "idle"
   | "loading"
@@ -36,23 +46,36 @@ type PlaybackStage =
 interface TtsSynthesizedSegment {
   id: string;
   lang: "km" | "en";
-  mimeType: "audio/mpeg";
-  base64Mp3: string;
+  mimeType: "audio/wav" | "audio/mpeg";
+  base64Audio: string;
+  chunksBase64: string[];
   chunkCount: number;
 }
 
 interface TtsCacheEntry {
+  engineUsed: string;
+  voiceLabel: string;
+  mimeType: "audio/wav" | "audio/mpeg";
+  downloadExt: "wav" | "mp3";
   segments: TtsSynthesizedSegment[];
-  combinedBase64Mp3: string;
+  combinedBase64Audio: string;
 }
 
 interface StoredVoicePrefs {
   preset: AnnouncementPreset;
   langMode: AnnouncementLanguageMode;
-  speed: 0.9 | 1;
+  voiceSource: VoiceSourceMode;
+  speed: 0.94 | 1;
   repeatCount: 1 | 2;
   chimeEnabled: boolean;
+  paBoost: PaBoostLevel;
   volume: number;
+}
+
+interface BrowserVoicesSummary {
+  kmVoice: SpeechSynthesisVoice | null;
+  enVoice: SpeechSynthesisVoice | null;
+  kmVoices: SpeechSynthesisVoice[];
 }
 
 const PREFS_STORAGE_KEY = "ks_voice_announce_prefs_v1";
@@ -66,6 +89,15 @@ const QUICK_TIME_CHIPS = [
   "01:30 PM",
   "03:30 PM",
   "05:00 PM",
+];
+
+const GEMINI_VOICE_OPTIONS: Array<{ id: GeminiVoiceName; label: string }> = [
+  { id: "Kore", label: "Kore — Warm Female PA (Recommended)" },
+  { id: "Aoede", label: "Aoede — Bright Female" },
+  { id: "Leda", label: "Leda — VIP Concierge Female" },
+  { id: "Zephyr", label: "Zephyr — Crisp Female" },
+  { id: "Charon", label: "Charon — Deep Male PA" },
+  { id: "Puck", label: "Puck — Clear Male" },
 ];
 
 function toBookMeBusDate(isoDate: string): string {
@@ -103,6 +135,25 @@ function formatStageLabel(stage: PlaybackStage): string {
   }
 }
 
+function pickBestBrowserVoices(voices: SpeechSynthesisVoice[]): BrowserVoicesSummary {
+  const kmVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("km"));
+  const kmVoice =
+    kmVoices.find((v) => /sreymom/i.test(v.name) && /natural|online/i.test(v.name)) ??
+    kmVoices.find((v) => /natural|online/i.test(v.name)) ??
+    kmVoices[0] ??
+    null;
+
+  const enVoices = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+  const enVoice =
+    enVoices.find((v) => /avamultilingual|sonia|jenny|aria/i.test(v.name) && /natural|online/i.test(v.name)) ??
+    enVoices.find((v) => /natural|online/i.test(v.name)) ??
+    enVoices.find((v) => /google uk english female|google us english/i.test(v.name)) ??
+    enVoices[0] ??
+    null;
+
+  return { kmVoice, enVoice, kmVoices };
+}
+
 export function VoiceAnnounceWorkspace({
   bmbAuthStatus,
   initialTodayDates,
@@ -128,12 +179,42 @@ export function VoiceAnnounceWorkspace({
   const [minutesToDeparture, setMinutesToDeparture] = useState<number>(10);
   const [recentPlates, setRecentPlates] = useState<string[]>(DEFAULT_PLATES);
 
-  // Audio settings
+  // Audio & Mastering settings
   const [langMode, setLangMode] = useState<AnnouncementLanguageMode>("km_en");
-  const [speed, setSpeed] = useState<0.9 | 1>(0.9);
+  const [voiceSource, setVoiceSource] = useState<VoiceSourceMode>("auto");
+  const [speed, setSpeed] = useState<0.94 | 1>(1);
   const [repeatCount, setRepeatCount] = useState<1 | 2>(1);
   const [chimeEnabled, setChimeEnabled] = useState(true);
+  const [paBoost, setPaBoost] = useState<PaBoostLevel>(1.65);
   const [volume, setVolume] = useState(1);
+
+  // Cloud Neural engine status & setup modal state
+  const [engineStatus, setEngineStatus] = useState<PublicVoiceEngineStatus | null>(null);
+  const [showSetupModal, setShowSetupModal] = useState(false);
+  const [savingSetup, setSavingSetup] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [setupSavedNotice, setSetupSavedNotice] = useState<string | null>(null);
+
+  // Setup modal form fields
+  const [formPreferredEngine, setFormPreferredEngine] = useState<CloudVoiceEngine>("auto");
+  const [formGeminiKey, setFormGeminiKey] = useState("");
+  const [formGeminiVoice, setFormGeminiVoice] = useState<GeminiVoiceName>("Kore");
+  const [formAzureKey, setFormAzureKey] = useState("");
+  const [formAzureRegion, setFormAzureRegion] = useState("southeastasia");
+  const [formAzureKmVoice, setFormAzureKmVoice] =
+    useState<AzureKhmerVoiceName>("km-KH-SreymomNeural");
+  const [formAzureEnVoice, setFormAzureEnVoice] =
+    useState<AzureEnglishVoiceName>("en-US-AvaMultilingualNeural");
+  const [formGatewayKey, setFormGatewayKey] = useState("");
+  const [formGatewayModel, setFormGatewayModel] = useState("google/gemini-3.8-flash-tts");
+
+  // Browser Natural Neural voice detection (Microsoft Edge Sreymom / Piseth)
+  const [browserVoices, setBrowserVoices] = useState<BrowserVoicesSummary>({
+    kmVoice: null,
+    enVoice: null,
+    kmVoices: [],
+  });
+  const [selectedBrowserKmVoiceName, setSelectedBrowserKmVoiceName] = useState("");
 
   // Manual script overrides (null = auto-generated from builder fields)
   const [khmerOverride, setKhmerOverride] = useState<string | null>(null);
@@ -141,6 +222,7 @@ export function VoiceAnnounceWorkspace({
 
   // Playback state
   const [stage, setStage] = useState<PlaybackStage>("idle");
+  const [activeVoiceLabel, setActiveVoiceLabel] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
 
@@ -151,11 +233,11 @@ export function VoiceAnnounceWorkspace({
   const [isLoadingTrips, setIsLoadingTrips] = useState(false);
   const [tripsInfo, setTripsInfo] = useState<string | null>(null);
 
-  // Refs for cancellation & audio caching
+  // Refs for cancellation, audio mastering & caching
   const runIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
-  const activeCtxRef = useRef<AudioContext | null>(null);
+  const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const activeAudioCtxRef = useRef<AudioContext | null>(null);
   const activeTimerRef = useRef<number | null>(null);
   const cacheRef = useRef<Map<string, TtsCacheEntry>>(new Map());
   const prefsHydratedRef = useRef(false);
@@ -164,6 +246,10 @@ export function VoiceAnnounceWorkspace({
     bmbAuthStatus.hasSavedSession ||
     bmbAuthStatus.hasSavedCredentials ||
     bmbAuthStatus.hasEnvCredentials;
+
+  const hasAnyCloudNeural = Boolean(
+    engineStatus?.hasGeminiKey || engineStatus?.hasAzureKey || engineStatus?.hasAiGatewayKey
+  );
 
   const originLoc = useMemo(
     () => VOICE_LOCATIONS.find((l) => l.key === originKey) ?? VOICE_LOCATIONS[0],
@@ -195,7 +281,15 @@ export function VoiceAnnounceWorkspace({
           ) {
             setLangMode(parsed.langMode);
           }
-          if (parsed.speed === 0.9 || parsed.speed === 1) {
+          if (
+            parsed.voiceSource === "auto" ||
+            parsed.voiceSource === "cloud_neural" ||
+            parsed.voiceSource === "browser_natural" ||
+            parsed.voiceSource === "cloud_standard"
+          ) {
+            setVoiceSource(parsed.voiceSource);
+          }
+          if (parsed.speed === 0.94 || parsed.speed === 1) {
             setSpeed(parsed.speed);
           }
           if (parsed.repeatCount === 1 || parsed.repeatCount === 2) {
@@ -203,6 +297,9 @@ export function VoiceAnnounceWorkspace({
           }
           if (typeof parsed.chimeEnabled === "boolean") {
             setChimeEnabled(parsed.chimeEnabled);
+          }
+          if (parsed.paBoost === 1 || parsed.paBoost === 1.65 || parsed.paBoost === 2.2) {
+            setPaBoost(parsed.paBoost);
           }
           if (typeof parsed.volume === "number" && parsed.volume >= 0.5 && parsed.volume <= 1) {
             setVolume(parsed.volume);
@@ -239,16 +336,66 @@ export function VoiceAnnounceWorkspace({
       const payload: StoredVoicePrefs = {
         preset,
         langMode,
+        voiceSource,
         speed,
         repeatCount,
         chimeEnabled,
+        paBoost,
         volume,
       };
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage quota errors
     }
-  }, [preset, langMode, speed, repeatCount, chimeEnabled, volume]);
+  }, [preset, langMode, voiceSource, speed, repeatCount, chimeEnabled, paBoost, volume]);
+
+  // Fetch team-wide Neural Voice engine status from /api/voice-announce/config
+  const loadEngineConfig = useCallback(async () => {
+    try {
+      const res = await fetch("/api/voice-announce/config");
+      const data = (await res.json()) as { ok?: boolean; status?: PublicVoiceEngineStatus };
+      if (res.ok && data.ok && data.status) {
+        setEngineStatus(data.status);
+        setFormPreferredEngine(data.status.preferredEngine);
+        setFormGeminiVoice(data.status.geminiVoice);
+        setFormAzureRegion(data.status.azureSpeechRegion);
+        setFormAzureKmVoice(data.status.azureKhmerVoice);
+        setFormAzureEnVoice(data.status.azureEnglishVoice);
+        setFormGatewayModel(data.status.aiGatewayModel);
+      }
+    } catch {
+      // keep fallback state
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadEngineConfig();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [loadEngineConfig]);
+
+  // Detect Microsoft Edge / OS Natural Neural voices (e.g. Microsoft Sreymom Online (Natural))
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+
+    const refreshVoices = () => {
+      const all = window.speechSynthesis.getVoices();
+      const summary = pickBestBrowserVoices(all);
+      setBrowserVoices(summary);
+      if (summary.kmVoice) {
+        setSelectedBrowserKmVoiceName((prev) => prev || summary.kmVoice!.name);
+      }
+    };
+
+    const timer = window.setTimeout(refreshVoices, 0);
+    window.speechSynthesis.addEventListener("voiceschanged", refreshVoices);
+
+    return () => {
+      window.clearTimeout(timer);
+      window.speechSynthesis.removeEventListener("voiceschanged", refreshVoices);
+    };
+  }, []);
 
   const savePlateChip = useCallback((rawPlate: string) => {
     const normalized = rawPlate.trim().toUpperCase();
@@ -308,22 +455,21 @@ export function VoiceAnnounceWorkspace({
       window.clearTimeout(activeTimerRef.current);
       activeTimerRef.current = null;
     }
-    if (activeAudioRef.current) {
+    if (activeSourceRef.current) {
       try {
-        activeAudioRef.current.pause();
-        activeAudioRef.current.src = "";
+        activeSourceRef.current.stop();
+        activeSourceRef.current.disconnect();
       } catch {
         // ignore
       }
-      activeAudioRef.current = null;
+      activeSourceRef.current = null;
     }
-    if (activeCtxRef.current) {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
-        void activeCtxRef.current.close();
+        window.speechSynthesis.cancel();
       } catch {
         // ignore
       }
-      activeCtxRef.current = null;
     }
     setStage("idle");
   }, []);
@@ -331,8 +477,32 @@ export function VoiceAnnounceWorkspace({
   useEffect(() => {
     return () => {
       stopPlayback();
+      if (activeAudioCtxRef.current) {
+        try {
+          void activeAudioCtxRef.current.close();
+        } catch {
+          // ignore
+        }
+        activeAudioCtxRef.current = null;
+      }
     };
   }, [stopPlayback]);
+
+  const getOrCreateAudioContext = useCallback(async (): Promise<AudioContext> => {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) {
+      throw new Error("Web Audio API is not supported in this browser.");
+    }
+    if (!activeAudioCtxRef.current || activeAudioCtxRef.current.state === "closed") {
+      activeAudioCtxRef.current = new AudioCtx();
+    }
+    if (activeAudioCtxRef.current.state === "suspended") {
+      await activeAudioCtxRef.current.resume().catch(() => undefined);
+    }
+    return activeAudioCtxRef.current;
+  }, []);
 
   const waitMs = useCallback((ms: number, runId: number): Promise<boolean> => {
     return new Promise((resolve) => {
@@ -350,27 +520,16 @@ export function VoiceAnnounceWorkspace({
   const playAirportChime = useCallback(
     async (runId: number): Promise<boolean> => {
       if (runIdRef.current !== runId) return false;
-      const AudioCtx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) {
-        return waitMs(1500, runId);
-      }
+      const ctx = await getOrCreateAudioContext();
 
-      const ctx = new AudioCtx();
-      activeCtxRef.current = ctx;
-      if (ctx.state === "suspended") {
-        await ctx.resume().catch(() => undefined);
-      }
-
-      // Soft 3-note ascending airport terminal bell (G4 -> B4 -> D5) lasting ~1.5s
+      // Soft 3-note ascending airport terminal bell (G4 -> B4 -> D5) balanced cleanly under voice
       const notes = [
         { freq: 392.0, offset: 0.0, duration: 0.58 },
         { freq: 493.88, offset: 0.42, duration: 0.62 },
         { freq: 587.33, offset: 0.84, duration: 0.72 },
       ];
       const now = ctx.currentTime;
-      const masterGain = 0.28 * volume;
+      const masterGain = 0.18 * volume;
 
       for (const note of notes) {
         const start = now + note.offset;
@@ -406,73 +565,179 @@ export function VoiceAnnounceWorkspace({
         oscHarmonic.stop(end + 0.02);
       }
 
-      const ok = await waitMs(1550, runId);
-      if (activeCtxRef.current === ctx) {
-        try {
-          await ctx.close();
-        } catch {
-          // ignore
-        }
-        activeCtxRef.current = null;
-      }
-      return ok;
+      return waitMs(1550, runId);
     },
-    [volume, waitMs]
+    [getOrCreateAudioContext, volume, waitMs]
   );
 
-  const playMp3Base64 = useCallback(
-    (base64Mp3: string, runId: number): Promise<boolean> => {
+  /**
+   * Plays synthesized audio through a broadcast PA mastering chain:
+   * 85Hz high-pass -> +3dB warmth -> +4.5dB 2.75kHz clarity -> 4.5:1 compressor -> PA makeup gain -> limiter.
+   */
+  const playMasteredAudioBase64 = useCallback(
+    async (base64Audio: string, runId: number): Promise<boolean> => {
+      if (runIdRef.current !== runId) return false;
+      const ctx = await getOrCreateAudioContext();
+      const rawBytes = base64ToUint8Array(base64Audio);
+      const arrayBuf = rawBytes.buffer.slice(
+        rawBytes.byteOffset,
+        rawBytes.byteOffset + rawBytes.byteLength
+      );
+
+      const audioBuffer = await ctx.decodeAudioData(arrayBuf);
+      if (runIdRef.current !== runId) return false;
+
+      return new Promise<boolean>((resolve) => {
+        const source = ctx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.playbackRate.value = speed;
+
+        const highPass = ctx.createBiquadFilter();
+        highPass.type = "highpass";
+        highPass.frequency.value = 85;
+
+        const warmth = ctx.createBiquadFilter();
+        warmth.type = "lowshelf";
+        warmth.frequency.value = 190;
+        warmth.gain.value = 3.0;
+
+        const presence = ctx.createBiquadFilter();
+        presence.type = "peaking";
+        presence.frequency.value = 2750;
+        presence.Q.value = 1.1;
+        presence.gain.value = paBoost > 1 ? 4.5 : 2.0;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -22;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 4.5;
+        compressor.attack.value = 0.003;
+        compressor.release.value = 0.18;
+
+        const makeupGain = ctx.createGain();
+        makeupGain.gain.value = paBoost * volume;
+
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -1.0;
+        limiter.knee.value = 0;
+        limiter.ratio.value = 20;
+        limiter.attack.value = 0.001;
+        limiter.release.value = 0.08;
+
+        source.connect(highPass);
+        highPass.connect(warmth);
+        warmth.connect(presence);
+        presence.connect(compressor);
+        compressor.connect(makeupGain);
+        makeupGain.connect(limiter);
+        limiter.connect(ctx.destination);
+
+        activeSourceRef.current = source;
+
+        source.onended = () => {
+          if (activeSourceRef.current === source) {
+            activeSourceRef.current = null;
+          }
+          try {
+            source.disconnect();
+          } catch {
+            // ignore
+          }
+          resolve(runIdRef.current === runId);
+        };
+
+        source.start(0);
+      });
+    },
+    [getOrCreateAudioContext, paBoost, speed, volume]
+  );
+
+  const playSegmentChunks = useCallback(
+    async (seg: TtsSynthesizedSegment, runId: number): Promise<boolean> => {
+      const list = seg.chunksBase64?.length ? seg.chunksBase64 : [seg.base64Audio];
+      for (let i = 0; i < list.length; i += 1) {
+        const ok = await playMasteredAudioBase64(list[i], runId);
+        if (!ok) return false;
+        if (i + 1 < list.length) {
+          const okBreath = await waitMs(150, runId);
+          if (!okBreath) return false;
+        }
+      }
+      return true;
+    },
+    [playMasteredAudioBase64, waitMs]
+  );
+
+  const speakBrowserNatural = useCallback(
+    (text: string, lang: "km" | "en", runId: number): Promise<boolean> => {
       return new Promise((resolve, reject) => {
         if (runIdRef.current !== runId) {
           resolve(false);
           return;
         }
+        if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+          reject(new Error("Browser speech synthesis is unavailable."));
+          return;
+        }
 
-        const bytes = base64ToUint8Array(base64Mp3);
-        const blob = new Blob([bytes], { type: "audio/mpeg" });
-        const url = URL.createObjectURL(blob);
-        const audio = new Audio(url);
-        audio.volume = volume;
-        audio.playbackRate = speed === 0.9 ? 0.96 : 1;
-        activeAudioRef.current = audio;
+        const chosenVoice =
+          lang === "km"
+            ? browserVoices.kmVoices.find((v) => v.name === selectedBrowserKmVoiceName) ??
+              browserVoices.kmVoice
+            : browserVoices.enVoice;
 
-        const cleanup = () => {
-          URL.revokeObjectURL(url);
-          if (activeAudioRef.current === audio) {
-            activeAudioRef.current = null;
-          }
-        };
+        if (!chosenVoice) {
+          reject(
+            new Error(
+              lang === "km"
+                ? "No Khmer voice found in this browser. Open in Microsoft Edge for free Sreymom/Piseth Natural voices, or connect a free Gemini Neural key."
+                : "No English voice found in this browser."
+            )
+          );
+          return;
+        }
 
-        audio.onended = () => {
-          cleanup();
-          resolve(runIdRef.current === runId);
-        };
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.voice = chosenVoice;
+        utterance.lang = chosenVoice.lang;
+        utterance.rate = speed;
+        utterance.volume = volume;
 
-        audio.onerror = () => {
-          cleanup();
-          if (runIdRef.current !== runId) {
+        utterance.onend = () => resolve(runIdRef.current === runId);
+        utterance.onerror = (ev) => {
+          if (runIdRef.current !== runId || ev.error === "canceled" || ev.error === "interrupted") {
             resolve(false);
           } else {
-            reject(new Error("Browser failed to decode announcement audio."));
+            reject(new Error(`Browser voice error: ${ev.error}`));
           }
         };
 
-        audio.play().catch((err) => {
-          cleanup();
-          if (runIdRef.current !== runId) {
-            resolve(false);
-          } else {
-            reject(err instanceof Error ? err : new Error("Audio playback blocked by browser."));
-          }
-        });
+        window.speechSynthesis.speak(utterance);
       });
     },
-    [speed, volume]
+    [browserVoices.enVoice, browserVoices.kmVoice, browserVoices.kmVoices, selectedBrowserKmVoiceName, speed, volume]
   );
 
-  const synthesizeSegments = useCallback(
+  const resolveCloudEngineParam = useCallback((): CloudVoiceEngine => {
+    if (voiceSource === "cloud_standard") return "google_standard";
+    if (voiceSource === "cloud_neural") {
+      if (
+        engineStatus?.preferredEngine &&
+        engineStatus.preferredEngine !== "auto" &&
+        engineStatus.preferredEngine !== "google_standard"
+      ) {
+        return engineStatus.preferredEngine;
+      }
+      return "auto";
+    }
+    return engineStatus?.preferredEngine ?? "auto";
+  }, [engineStatus, voiceSource]);
+
+  const synthesizeCloudSegments = useCallback(
     async (
       mode: AnnouncementLanguageMode,
+      engineOverride?: CloudVoiceEngine,
       signal?: AbortSignal
     ): Promise<TtsCacheEntry> => {
       const segments: Array<{ id: string; lang: "km" | "en"; text: string }> = [];
@@ -487,30 +752,39 @@ export function VoiceAnnounceWorkspace({
         throw new Error("Announcement script is empty.");
       }
 
-      const cacheKey = `${mode}|${speed}|${khmerTtsText}|${englishTtsText}`;
+      const engine = engineOverride ?? resolveCloudEngineParam();
+      const cacheKey = `${engine}|${engineStatus?.updatedAt ?? ""}|${mode}|${speed}|${khmerTtsText}|${englishTtsText}`;
       const cached = cacheRef.current.get(cacheKey);
       if (cached) return cached;
 
       const res = await fetch("/api/voice-announce/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ segments, speed }),
+        body: JSON.stringify({ segments, speed, engine }),
         signal,
       });
       const data = (await res.json()) as {
         ok?: boolean;
         message?: string;
+        engineUsed?: string;
+        voiceLabel?: string;
+        mimeType?: "audio/wav" | "audio/mpeg";
+        downloadExt?: "wav" | "mp3";
         segments?: TtsSynthesizedSegment[];
-        combinedBase64Mp3?: string;
+        combinedBase64Audio?: string;
       };
 
-      if (!res.ok || !data.ok || !data.segments || !data.combinedBase64Mp3) {
+      if (!res.ok || !data.ok || !data.segments || !data.combinedBase64Audio) {
         throw new Error(data.message ?? "Failed to generate voice audio.");
       }
 
       const entry: TtsCacheEntry = {
+        engineUsed: data.engineUsed ?? "google_standard",
+        voiceLabel: data.voiceLabel ?? "Cloud Voice",
+        mimeType: data.mimeType ?? "audio/mpeg",
+        downloadExt: data.downloadExt ?? "mp3",
         segments: data.segments,
-        combinedBase64Mp3: data.combinedBase64Mp3,
+        combinedBase64Audio: data.combinedBase64Audio,
       };
       cacheRef.current.set(cacheKey, entry);
       if (cacheRef.current.size > 24) {
@@ -519,8 +793,16 @@ export function VoiceAnnounceWorkspace({
       }
       return entry;
     },
-    [englishTtsText, khmerTtsText, speed]
+    [engineStatus, englishTtsText, khmerTtsText, resolveCloudEngineParam, speed]
   );
+
+  const shouldUseBrowserNatural = useMemo(() => {
+    if (voiceSource === "browser_natural") return true;
+    if (voiceSource === "auto" && !hasAnyCloudNeural && Boolean(browserVoices.kmVoice)) {
+      return true;
+    }
+    return false;
+  }, [browserVoices.kmVoice, hasAnyCloudNeural, voiceSource]);
 
   const handlePlay = useCallback(
     async (modeOverride?: AnnouncementLanguageMode, skipChime = false) => {
@@ -536,14 +818,69 @@ export function VoiceAnnounceWorkspace({
       }
 
       const runId = ++runIdRef.current;
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setStage("loading");
+
+      if (voiceSource === "cloud_neural" && !hasAnyCloudNeural) {
+        setShowSetupModal(true);
+        setErrorMsg("Connect a free Gemini Neural key or Azure Speech key in Neural Voice Setup first.");
+        return;
+      }
 
       try {
-        const tts = await synthesizeSegments(effectiveMode, controller.signal);
+        if (shouldUseBrowserNatural) {
+          const wantKm = (effectiveMode === "km_en" || effectiveMode === "km_only") && Boolean(khmerTtsText);
+          const wantEn = (effectiveMode === "km_en" || effectiveMode === "en_only") && Boolean(englishTtsText);
+          if (wantKm && !browserVoices.kmVoice) {
+            throw new Error(
+              "No Khmer Natural voice detected in this browser. Open in Microsoft Edge for built-in Sreymom/Piseth Natural voices, or connect a free Gemini Neural key."
+            );
+          }
+
+          setActiveVoiceLabel(
+            `Browser Natural (${browserVoices.kmVoice?.name.replace(/Microsoft | Online \(Natural\)/g, "") || "Sreymom"})`
+          );
+
+          for (let pass = 0; pass < effectiveRepeat; pass += 1) {
+            if (shouldChime) {
+              setStage("chime");
+              const okChime = await playAirportChime(runId);
+              if (!okChime) return;
+              setStage("chime_pause");
+              const okPause = await waitMs(500, runId);
+              if (!okPause) return;
+            }
+            if (wantKm) {
+              setStage("speaking_km");
+              const okKm = await speakBrowserNatural(khmerTtsText, "km", runId);
+              if (!okKm) return;
+            }
+            if (wantKm && wantEn) {
+              setStage("inter_pause");
+              const okInter = await waitMs(1000, runId);
+              if (!okInter) return;
+            }
+            if (wantEn) {
+              setStage("speaking_en");
+              const okEn = await speakBrowserNatural(englishTtsText, "en", runId);
+              if (!okEn) return;
+            }
+            if (pass + 1 < effectiveRepeat) {
+              setStage("repeat_pause");
+              const okRepeat = await waitMs(2500, runId);
+              if (!okRepeat) return;
+            }
+          }
+          if (runIdRef.current === runId) setStage("idle");
+          return;
+        }
+
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setStage("loading");
+
+        const tts = await synthesizeCloudSegments(effectiveMode, undefined, controller.signal);
         if (runIdRef.current !== runId) return;
 
+        setActiveVoiceLabel(tts.voiceLabel);
         const kmSeg = tts.segments.find((s) => s.lang === "km");
         const enSeg = tts.segments.find((s) => s.lang === "en");
 
@@ -560,7 +897,7 @@ export function VoiceAnnounceWorkspace({
 
           if (kmSeg) {
             setStage("speaking_km");
-            const okKm = await playMp3Base64(kmSeg.base64Mp3, runId);
+            const okKm = await playSegmentChunks(kmSeg, runId);
             if (!okKm) return;
           }
 
@@ -572,7 +909,7 @@ export function VoiceAnnounceWorkspace({
 
           if (enSeg) {
             setStage("speaking_en");
-            const okEn = await playMp3Base64(enSeg.base64Mp3, runId);
+            const okEn = await playSegmentChunks(enSeg, runId);
             if (!okEn) return;
           }
 
@@ -597,15 +934,22 @@ export function VoiceAnnounceWorkspace({
       }
     },
     [
+      browserVoices.kmVoice,
       chimeEnabled,
+      englishTtsText,
+      hasAnyCloudNeural,
+      khmerTtsText,
       langMode,
       plateNumber,
       playAirportChime,
-      playMp3Base64,
+      playSegmentChunks,
       repeatCount,
       savePlateChip,
+      shouldUseBrowserNatural,
+      speakBrowserNatural,
       stopPlayback,
-      synthesizeSegments,
+      synthesizeCloudSegments,
+      voiceSource,
       waitMs,
     ]
   );
@@ -624,30 +968,86 @@ export function VoiceAnnounceWorkspace({
     }
   }, [playAirportChime, stopPlayback]);
 
-  const handleDownloadMp3 = useCallback(async () => {
+  const handleDownloadAudio = useCallback(async () => {
     setErrorMsg(null);
     setIsDownloading(true);
     try {
-      const tts = await synthesizeSegments(langMode);
-      const bytes = base64ToUint8Array(tts.combinedBase64Mp3);
-      const blob = new Blob([bytes], { type: "audio/mpeg" });
+      const tts = await synthesizeCloudSegments(langMode);
+      const bytes = base64ToUint8Array(tts.combinedBase64Audio);
+      const blob = new Blob([bytes], { type: tts.mimeType });
       const url = URL.createObjectURL(blob);
       const safeSlug = `${originLoc.englishName}-${destLoc.englishName}-${departureTime}`
         .replace(/[^a-zA-Z0-9]+/g, "-")
         .replace(/^-|-$/g, "");
       const link = document.createElement("a");
       link.href = url;
-      link.download = `KS-Voice-${safeSlug || "Announcement"}.mp3`;
+      link.download = `KS-Voice-${safeSlug || "Announcement"}.${tts.downloadExt}`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Failed to download MP3.");
+      setErrorMsg(err instanceof Error ? err.message : "Failed to download voice file.");
     } finally {
       setIsDownloading(false);
     }
-  }, [departureTime, destLoc.englishName, langMode, originLoc.englishName, synthesizeSegments]);
+  }, [departureTime, destLoc.englishName, langMode, originLoc.englishName, synthesizeCloudSegments]);
+
+  const handleSaveEngineConfig = async (
+    e: React.FormEvent,
+    clearFlags?: { clearGeminiKey?: boolean; clearAzureKey?: boolean; clearAiGatewayKey?: boolean }
+  ) => {
+    e.preventDefault();
+    setSetupError(null);
+    setSetupSavedNotice(null);
+    setSavingSetup(true);
+
+    try {
+      const res = await fetch("/api/voice-announce/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          preferredEngine: formPreferredEngine,
+          geminiApiKey: formGeminiKey.trim() || undefined,
+          geminiVoice: formGeminiVoice,
+          azureSpeechKey: formAzureKey.trim() || undefined,
+          azureSpeechRegion: formAzureRegion.trim() || "southeastasia",
+          azureKhmerVoice: formAzureKmVoice,
+          azureEnglishVoice: formAzureEnVoice,
+          aiGatewayApiKey: formGatewayKey.trim() || undefined,
+          aiGatewayModel: formGatewayModel.trim() || "google/gemini-3.8-flash-tts",
+          ...clearFlags,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        status?: PublicVoiceEngineStatus;
+      };
+      if (!res.ok || !data.ok || !data.status) {
+        throw new Error(data.message ?? "Failed to save neural voice configuration.");
+      }
+
+      setEngineStatus(data.status);
+      setFormGeminiKey("");
+      setFormAzureKey("");
+      setFormGatewayKey("");
+      cacheRef.current.clear();
+
+      if (data.status.hasGeminiKey || data.status.hasAzureKey || data.status.hasAiGatewayKey) {
+        setVoiceSource("auto");
+      }
+      setSetupSavedNotice("Saved team-wide Neural Voice settings.");
+      if (!clearFlags) {
+        setShowSetupModal(false);
+      }
+    } catch (err) {
+      setSetupError(err instanceof Error ? err.message : "Failed to save settings.");
+    } finally {
+      setSavingSetup(false);
+    }
+  };
 
   const handleFetchTrips = useCallback(
     async (overrideOriginId?: number, overrideDestId?: number) => {
@@ -678,7 +1078,9 @@ export function VoiceAnnounceWorkspace({
         }
         setTrips(data.trips ?? []);
         if ((data.trips ?? []).length === 0) {
-          setTripsInfo(`No BookMeBus trips found for ${originLoc.englishName} → ${destLoc.englishName} on ${bmbDate}.`);
+          setTripsInfo(
+            `No BookMeBus trips found for ${originLoc.englishName} → ${destLoc.englishName} on ${bmbDate}.`
+          );
         } else {
           setTripsInfo(`Loaded ${data.trips.length} live departure(s). Tap a time to fill.`);
         }
@@ -717,7 +1119,9 @@ export function VoiceAnnounceWorkspace({
         const data = (await res.json()) as BoardingGridResponse;
         if (data.plateNumber && data.plateNumber.trim()) {
           setPlateNumber(data.plateNumber.trim().toUpperCase());
-          setTripsInfo(`Filled ${trip.departureTime} • Plate ${data.plateNumber.trim().toUpperCase()}`);
+          setTripsInfo(
+            `Filled ${trip.departureTime} • Plate ${data.plateNumber.trim().toUpperCase()}`
+          );
         } else {
           setTripsInfo(`Filled ${trip.departureTime} (no check-in plate on BookMeBus yet).`);
         }
@@ -727,6 +1131,34 @@ export function VoiceAnnounceWorkspace({
     },
     [destLoc.bookmebusId, initialTodayDates.bookmebusDate, originLoc.bookmebusId, tripIsoDate]
   );
+
+  const activeEngineBadge = useMemo(() => {
+    if (voiceSource === "browser_natural" || shouldUseBrowserNatural) {
+      if (browserVoices.kmVoice) {
+        return {
+          text: `✨ Edge Natural (${browserVoices.kmVoice.name.includes("Piseth") ? "Piseth" : "Sreymom"})`,
+          isNeural: true,
+        };
+      }
+      return { text: "⚠ Edge Voice Not Detected", isNeural: false };
+    }
+    if (voiceSource === "cloud_standard") {
+      return { text: "📢 PA-Boosted Standard", isNeural: false };
+    }
+    if (engineStatus?.hasGeminiKey && (engineStatus.preferredEngine === "auto" || engineStatus.preferredEngine === "gemini")) {
+      return { text: `✨ Gemini Neural (${engineStatus.geminiVoice})`, isNeural: true };
+    }
+    if (engineStatus?.hasAzureKey && (engineStatus.preferredEngine === "auto" || engineStatus.preferredEngine === "azure")) {
+      return {
+        text: `✨ Azure Neural (${engineStatus.azureKhmerVoice === "km-KH-PisethNeural" ? "Piseth" : "Sreymom"})`,
+        isNeural: true,
+      };
+    }
+    if (engineStatus?.hasAiGatewayKey) {
+      return { text: `✨ AI Gateway (${engineStatus.aiGatewayModel})`, isNeural: true };
+    }
+    return { text: "⚡ Upgrade to Neural Voice (Free Key)", isNeural: false };
+  }, [browserVoices.kmVoice, engineStatus, shouldUseBrowserNatural, voiceSource]);
 
   const isBusy = stage !== "idle";
 
@@ -753,7 +1185,8 @@ export function VoiceAnnounceWorkspace({
                 Lobby Boarding Voice Announcer (Khmer + English)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                🔔 1.5s Soft Chime + 0.5s Pause → 🇰🇭 Khmer → 1.0s Pause → 🇬🇧 English
+                🔔 1.5s Soft Chime + 0.5s Pause → 🇰🇭 Khmer → 1.0s Pause → 🇬🇧 English • PA
+                Broadcast Mastering
               </p>
             </div>
           </div>
@@ -763,8 +1196,27 @@ export function VoiceAnnounceWorkspace({
               <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-800 dark:bg-sky-950/80 dark:text-sky-200">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" />
                 {formatStageLabel(stage)}
+                {activeVoiceLabel ? ` (${activeVoiceLabel})` : ""}
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setSetupError(null);
+                setSetupSavedNotice(null);
+                setShowSetupModal(true);
+              }}
+              className={cn(
+                "rounded-lg border px-3 py-1.5 text-xs font-semibold transition",
+                activeEngineBadge.isNeural
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+                  : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+              )}
+            >
+              🔑 {activeEngineBadge.text}
+            </button>
+
             <button
               type="button"
               onClick={() => void handleTestChime()}
@@ -772,6 +1224,86 @@ export function VoiceAnnounceWorkspace({
             >
               🔔 Test Chime
             </button>
+          </div>
+        </div>
+
+        {/* Voice Engine & Broadcast Source Selector */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              Voice Engine:
+            </span>
+            {(
+              [
+                { id: "auto", label: "✨ Auto Best Voice" },
+                { id: "cloud_neural", label: "🌟 Cloud Neural (Gemini / Azure)" },
+                { id: "browser_natural", label: "🖥 Edge Natural (Sreymom / Piseth)" },
+                { id: "cloud_standard", label: "📢 PA-Boosted Standard" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setVoiceSource(opt.id)}
+                className={cn(
+                  "rounded-lg border px-2.5 py-1 text-xs font-semibold transition",
+                  voiceSource === opt.id
+                    ? "border-sky-600 bg-sky-600 text-white"
+                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {shouldUseBrowserNatural ? (
+              browserVoices.kmVoice ? (
+                <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                  ✓ Detected {browserVoices.kmVoice.name}
+                  {browserVoices.kmVoices.length > 1 && (
+                    <select
+                      value={selectedBrowserKmVoiceName}
+                      onChange={(e) => setSelectedBrowserKmVoiceName(e.target.value)}
+                      className="ml-2 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      {browserVoices.kmVoices.map((v) => (
+                        <option key={v.name} value={v.name}>
+                          {v.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </span>
+              ) : (
+                <span className="text-amber-700 dark:text-amber-300">
+                  Open in Microsoft Edge for free built-in Khmer Sreymom/Piseth Natural voices, or{" "}
+                  <button
+                    type="button"
+                    onClick={() => setShowSetupModal(true)}
+                    className="font-semibold underline"
+                  >
+                    add a free Gemini Neural key
+                  </button>
+                  .
+                </span>
+              )
+            ) : !hasAnyCloudNeural && voiceSource === "auto" ? (
+              <span>
+                Tip: Add a free{" "}
+                <button
+                  type="button"
+                  onClick={() => setShowSetupModal(true)}
+                  className="font-semibold text-sky-600 underline dark:text-sky-400"
+                >
+                  Gemini Neural API key
+                </button>{" "}
+                or open in <strong>Microsoft Edge</strong> for studio-quality Khmer neural voices.
+              </span>
+            ) : (
+              <span>Active: {activeEngineBadge.text}</span>
+            )}
           </div>
         </div>
 
@@ -1026,9 +1558,9 @@ export function VoiceAnnounceWorkspace({
           </div>
         </div>
 
-        {/* Sound & Voice Settings Row */}
+        {/* Sound, PA Mastering & Voice Settings Row */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800">
               <input
                 type="checkbox"
@@ -1036,7 +1568,7 @@ export function VoiceAnnounceWorkspace({
                 onChange={(e) => setChimeEnabled(e.target.checked)}
                 className="h-3.5 w-3.5 rounded accent-sky-600"
               />
-              🔔 Airport Chime (1.5s Ding-Dong + 0.5s pause)
+              🔔 Chime (1.5s + 0.5s pause)
             </label>
 
             <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs dark:border-slate-700 dark:bg-slate-800">
@@ -1064,18 +1596,30 @@ export function VoiceAnnounceWorkspace({
             </div>
 
             <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs dark:border-slate-700 dark:bg-slate-800">
-              <button
-                type="button"
-                onClick={() => setSpeed(0.9)}
-                className={cn(
-                  "rounded-md px-2 py-1 font-semibold transition",
-                  speed === 0.9
-                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
-                    : "text-slate-600 dark:text-slate-300"
-                )}
-              >
-                Lobby Clear (0.9×)
-              </button>
+              {(
+                [
+                  { id: 1 as const, label: "Normal (100%)" },
+                  { id: 1.65 as const, label: "🔊 PA Boost (165%)" },
+                  { id: 2.2 as const, label: "📣 Loud Lobby (220%)" },
+                ] as const
+              ).map((lvl) => (
+                <button
+                  key={lvl.id}
+                  type="button"
+                  onClick={() => setPaBoost(lvl.id)}
+                  className={cn(
+                    "rounded-md px-2 py-1 font-semibold transition",
+                    paBoost === lvl.id
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  )}
+                >
+                  {lvl.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs dark:border-slate-700 dark:bg-slate-800">
               <button
                 type="button"
                 onClick={() => setSpeed(1)}
@@ -1086,7 +1630,19 @@ export function VoiceAnnounceWorkspace({
                     : "text-slate-600 dark:text-slate-300"
                 )}
               >
-                Normal (1.0×)
+                Natural (1.0×)
+              </button>
+              <button
+                type="button"
+                onClick={() => setSpeed(0.94)}
+                className={cn(
+                  "rounded-md px-2 py-1 font-semibold transition",
+                  speed === 0.94
+                    ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                    : "text-slate-600 dark:text-slate-300"
+                )}
+              >
+                Gentle (0.94×)
               </button>
             </div>
 
@@ -1139,9 +1695,7 @@ export function VoiceAnnounceWorkspace({
             onClick={() => void handlePlay()}
             className={cn(
               "inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-sm transition",
-              isBusy
-                ? "bg-sky-700 hover:bg-sky-800"
-                : "bg-sky-600 hover:bg-sky-700"
+              isBusy ? "bg-sky-700 hover:bg-sky-800" : "bg-sky-600 hover:bg-sky-700"
             )}
           >
             {isBusy ? `🔊 ${formatStageLabel(stage)}` : "🔊 Play Lobby Announcement"}
@@ -1159,10 +1713,10 @@ export function VoiceAnnounceWorkspace({
           <button
             type="button"
             disabled={isDownloading}
-            onClick={() => void handleDownloadMp3()}
+            onClick={() => void handleDownloadAudio()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            {isDownloading ? "Generating MP3..." : "⬇ Download Voice MP3"}
+            {isDownloading ? "Generating Audio..." : "⬇ Download Voice Audio"}
           </button>
         </div>
       </div>
@@ -1216,8 +1770,8 @@ export function VoiceAnnounceWorkspace({
           />
           {khmerOverride === null && (
             <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Auto-optimized for clear Khmer TTS pronunciation (phonetic plate &amp; time). Edit
-              above anytime to customize.
+              Auto-optimized for clear Khmer pronunciation (phonetic plate &amp; time). Edit above
+              anytime to customize.
             </p>
           )}
         </div>
@@ -1275,6 +1829,283 @@ export function VoiceAnnounceWorkspace({
           )}
         </div>
       </div>
+
+      {/* Team Neural Voice Setup Modal */}
+      {showSetupModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+              <div>
+                <h3 className="text-base font-bold">🔑 Neural Voice Engine Setup (Team-Synced)</h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Saved once in Neon DB so every counter laptop/tablet gets natural Neural voices.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSetupModal(false)}
+                className="rounded-lg px-2 py-1 text-sm font-bold text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveEngineConfig(e)} className="space-y-4">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Preferred Cloud Engine Order
+                </label>
+                <select
+                  value={formPreferredEngine}
+                  onChange={(e) => setFormPreferredEngine(e.target.value as CloudVoiceEngine)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="auto">Auto (Gemini Neural → Azure Neural → AI Gateway → Standard)</option>
+                  <option value="gemini">Google Gemini 2.5 Flash Neural TTS</option>
+                  <option value="azure">Microsoft Azure Neural (Sreymom / Piseth)</option>
+                  <option value="vercel_gateway">Vercel AI Gateway Speech</option>
+                  <option value="google_standard">Standard Cloud (PA-Boosted)</option>
+                </select>
+              </div>
+
+              {/* Option 1: Gemini Neural TTS */}
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 dark:border-emerald-900/70 dark:bg-emerald-950/20">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                    Option 1 (Recommended — Free Tier): Google Gemini Neural TTS
+                  </span>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[11px] font-semibold text-emerald-700 underline dark:text-emerald-300"
+                  >
+                    Get Free Gemini Key ↗
+                  </a>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Gemini API Key{" "}
+                      {engineStatus?.hasGeminiKey && (
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                          (Saved {engineStatus.geminiKeyHint})
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="password"
+                        value={formGeminiKey}
+                        onChange={(e) => setFormGeminiKey(e.target.value)}
+                        placeholder={engineStatus?.hasGeminiKey ? "Enter new key to replace" : "AIza..."}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      {engineStatus?.hasGeminiKey && (
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            void handleSaveEngineConfig(e, { clearGeminiKey: true })
+                          }
+                          className="rounded-lg border border-rose-300 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Announcer Voice
+                    </label>
+                    <select
+                      value={formGeminiVoice}
+                      onChange={(e) => setFormGeminiVoice(e.target.value as GeminiVoiceName)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      {GEMINI_VOICE_OPTIONS.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Option 2: Azure Cognitive Services Neural */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                <div className="mb-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Option 2: Microsoft Azure Neural Speech (SreymomNeural / PisethNeural)
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Azure Speech Key{" "}
+                      {engineStatus?.hasAzureKey && (
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                          (Saved {engineStatus.azureKeyHint})
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="password"
+                        value={formAzureKey}
+                        onChange={(e) => setFormAzureKey(e.target.value)}
+                        placeholder={engineStatus?.hasAzureKey ? "Enter new key to replace" : "Azure Speech Key"}
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      {engineStatus?.hasAzureKey && (
+                        <button
+                          type="button"
+                          onClick={(e) => void handleSaveEngineConfig(e, { clearAzureKey: true })}
+                          className="rounded-lg border border-rose-300 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Azure Region
+                    </label>
+                    <input
+                      type="text"
+                      value={formAzureRegion}
+                      onChange={(e) => setFormAzureRegion(e.target.value)}
+                      placeholder="southeastasia"
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Khmer Voice
+                    </label>
+                    <select
+                      value={formAzureKmVoice}
+                      onChange={(e) => setFormAzureKmVoice(e.target.value as AzureKhmerVoiceName)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      <option value="km-KH-SreymomNeural">Sreymom (Female Neural)</option>
+                      <option value="km-KH-PisethNeural">Piseth (Male Neural)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      English Voice
+                    </label>
+                    <select
+                      value={formAzureEnVoice}
+                      onChange={(e) => setFormAzureEnVoice(e.target.value as AzureEnglishVoiceName)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      <option value="en-US-AvaMultilingualNeural">Ava Multilingual (Female)</option>
+                      <option value="en-US-AndrewMultilingualNeural">Andrew Multilingual (Male)</option>
+                      <option value="en-GB-SoniaNeural">Sonia UK (Female)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* Option 3: Vercel AI Gateway */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+                <div className="mb-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Option 3: Vercel AI Gateway Speech
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      AI Gateway API Key{" "}
+                      {engineStatus?.hasAiGatewayKey && (
+                        <span className="font-mono text-emerald-700 dark:text-emerald-300">
+                          (Saved {engineStatus.aiGatewayKeyHint})
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="password"
+                        value={formGatewayKey}
+                        onChange={(e) => setFormGatewayKey(e.target.value)}
+                        placeholder={
+                          engineStatus?.hasAiGatewayKey ? "Enter new key to replace" : "Optional (or OIDC)"
+                        }
+                        className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                      />
+                      {engineStatus?.hasAiGatewayKey && (
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            void handleSaveEngineConfig(e, { clearAiGatewayKey: true })
+                          }
+                          className="rounded-lg border border-rose-300 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-300"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Speech Model
+                    </label>
+                    <select
+                      value={formGatewayModel}
+                      onChange={(e) => setFormGatewayModel(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                    >
+                      <option value="google/gemini-3.8-flash-tts">google/gemini-3.8-flash-tts</option>
+                      <option value="google/gemini-3.8-flash-lite-tts">
+                        google/gemini-3.8-flash-lite-tts
+                      </option>
+                      <option value="elevenlabs/eleven-multilingual-v2">
+                        elevenlabs/eleven-multilingual-v2
+                      </option>
+                      <option value="microsoft/mai-voice-2.1">microsoft/mai-voice-2.1</option>
+                      <option value="openai/tts-1-hd">openai/tts-1-hd</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {setupError && (
+                <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
+                  {setupError}
+                </p>
+              )}
+              {setupSavedNotice && (
+                <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  {setupSavedNotice}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowSetupModal(false)}
+                  className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSetup}
+                  className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-bold text-white hover:bg-sky-700 disabled:opacity-50"
+                >
+                  {savingSetup ? "Saving..." : "Save for All Team Devices"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -110,9 +110,11 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ### 8. Bilingual Lobby Boarding Voice Announcer — Khmer + English (`🔊 Lobby Voice`, `src/components/voice-announce-workspace.tsx`)
 - **Launch Paths:** Top header **`🔊 Lobby Voice`** category pill (`src/components/unified-dashboard.tsx`) and **`🔊 Announce`** 1-click trip launcher inside the **Live Passenger Boarding Sheet** (`src/components/boarding-workspace.tsx`).
-- **Airport Chime & Dual-Language Sequence:** Web Audio API soft 3-note ascending airport chime (`1.5s`) + `0.5s` silence → native Khmer (`km`) MP3 speech → `1.0s` silence → native English (`en`) MP3 speech, with instant `⏹ Stop`, `Lobby Clear (0.9×)` / `Normal (1.0×)` speed, `1×` / `2×` repeat, volume control, and `⬇ Download Voice MP3`.
+- **Multi-Engine Natural Neural TTS + Broadcast PA Mastering:**
+  - Supports **Google Gemini Neural TTS** (`gemini-2.5-flash-preview-tts` with `Kore` / `Aoede` / `Leda` / `Zephyr` / `Charon` / `Puck`, 24 kHz 16-bit WAV), **Microsoft Azure Neural Speech** (`km-KH-SreymomNeural` / `km-KH-PisethNeural` + `en-US-AvaMultilingualNeural`, 24 kHz 96 kbps MP3), **Vercel AI Gateway Speech** (`google/gemini-3.8-flash-tts`, `elevenlabs/eleven-multilingual-v2`, etc.), **Microsoft Edge Browser Natural Neural** auto-detection (`Sreymom` / `Piseth`), and an improved **PA-Boosted Standard** fallback.
+  - Routes all server audio through a live Web Audio API **Broadcast PA Mastering Chain** (`85 Hz` high-pass → `+3 dB` warmth → `+4.5 dB` 2.75 kHz presence EQ → `4.5:1` compressor → **`PA Boost 165%` / `Loud Lobby 220%`** gain → brickwall limiter) after a balanced `1.5s` soft 3-note airport chime + `0.5s` pause (`1.0s` pause between Khmer & English), with `Natural (1.0×)` / `Gentle (0.94×)` speed, `1×` / `2×` repeat, `⏹ Stop`, and `⬇ Download Voice Audio` (`.wav` / `.mp3`).
 - **3 Hospitality Presets & TTS Phonetics (`src/lib/voice-announce.ts`):** `Pre-Boarding Countdown` (`5/10/15/20 min` — Kimseng Express VIP hospitality, valuables, and restroom reminder), `Now Boarding`, and `Final Boarding Call`, with automatic Khmer route mapping (`VOICE_LOCATIONS`), hyphen-free phonetic plate pronunciation (`2AK 57-01` → `២ អេ ខេ, ៥៧, សូន្យ ១`), natural Khmer `:00` time phrasing, live BookMeBus trip/plate quick-fill, saved recent plate chips in `localStorage` (`ks_voice_recent_plates_v1` / `ks_voice_announce_prefs_v1`), and side-by-side editable Khmer/English script boxes.
-- **Server TTS Endpoint & Custom Metrics (`POST /api/voice-announce/tts`):** Sentence-boundary chunking (`<= 170` chars via `splitTextIntoTtsChunks`), parallel MP3 synthesis and concatenation (`combinedBase64Mp3`), and Vercel Custom Metrics (`voice_announce.tts`, `voice_announce.tts.duration_ms` via `@vercel/functions`).
+- **Team-Synced Neural Setup & Server Endpoints (`GET`/`PUT /api/voice-announce/config`, `POST /api/voice-announce/tts`):** Stores API keys and preferred voice engine settings in Neon Postgres `ks_app_state` under `voice_announce_engine_config_v1` (`src/lib/voice-engine-config.ts`, masked hints only on read) with zero DDL changes, and emits Vercel Custom Metrics (`voice_announce.tts`, `voice_announce.tts.duration_ms` via `@vercel/functions`).
 
 ---
 
@@ -137,12 +139,13 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/lib/store.ts` — Kimseng queue & live transaction clear state
   - `src/lib/bookmebus-store.ts` — BookMeBus queue & live reservation clear state
   - `src/lib/boarding-store.ts` — Boarding sheet stylus annotations & checked seats (`ks_app_state` / `data/boarding-sheets.json`)
+  - `src/lib/voice-engine-config.ts` — Team-shared Neural TTS engine config & masked status (`ks_app_state` / `data/voice-engine-config.json`)
   - `src/lib/boarding-demo-data.ts` — Demo boarding grid and live change simulators
 - **API Routes**
   - `/api/bookings`, `/api/bookings/[id]`, `/api/bookings/[id]/execute`, `/api/auth/kimseng`, `/api/transactions`
   - `/api/bookmebus/bookings`, `/api/bookmebus/bookings/[id]`, `/api/bookmebus/bookings/[id]/execute`, `/api/bookmebus/auth`, `/api/bookmebus/transactions`, `/api/bookmebus/reservations/[id]/print`
   - `/api/bookmebus/boarding` (`GET` live seat grid + notes), `/api/bookmebus/boarding/notes` (`GET`/`PUT` stylus annotations & boarding checkmarks)
-  - `/api/voice-announce/tts` (`POST` Khmer + English MP3 synthesis + `@vercel/functions` custom metrics)
+  - `/api/voice-announce/tts` (`POST` Gemini/Azure/AI Gateway/Standard Neural synthesis + `@vercel/functions` custom metrics), `/api/voice-announce/config` (`GET`/`PUT` team Neural Voice config)
   - `/api/extension/download` (`?format=json` for direct folder save, default `?format=zip` archive), `/api/db/maintenance`
 - **UI Components & Chrome Extension**
   - `src/app/page.tsx` & `src/components/portal-shell.tsx` — Entry shell & Suspense data loader
@@ -182,8 +185,8 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 ## Current Session Status (2026-12-13)
 
 - **Bilingual Lobby Boarding Voice Announcer (`🔊 Lobby Voice`):**
-  - Added the **`🔊 Lobby Voice`** header category pill (`src/components/unified-dashboard.tsx`), **`🔊 Announce`** trip launcher in `BoardingWorkspace`, Web Audio 3-note airport chime (`1.5s` + `0.5s` pause) → Khmer (`km`) → `1.0s` pause → English (`en`) MP3 playback console (`src/components/voice-announce-workspace.tsx`), phonetic plate/time script builder (`src/lib/voice-announce.ts`), and `POST /api/voice-announce/tts` with `@vercel/functions` custom metrics (`voice_announce.tts`, `voice_announce.tts.duration_ms`).
-  - **Neon Postgres (`neondb`) status:** Voice announcer preferences (`ks_voice_announce_prefs_v1`) and recent vehicle plate chips (`ks_voice_recent_plates_v1`) are persisted client-side in browser `localStorage` while live trip quick-fill reuses the existing read-only `/api/bookmebus/boarding` flow — so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
+  - Added the **`🔊 Lobby Voice`** header category pill (`src/components/unified-dashboard.tsx`), **`🔊 Announce`** trip launcher in `BoardingWorkspace`, Web Audio 3-note airport chime (`1.5s` + `0.5s` pause) → **Broadcast PA Mastering Chain** (`165%` / `220%` PA Boost, EQ + compressor + limiter) → Khmer (`km`) → `1.0s` pause → English (`en`) playback console (`src/components/voice-announce-workspace.tsx`), phonetic plate/time script builder (`src/lib/voice-announce.ts`), multi-engine Neural TTS synthesis (`POST /api/voice-announce/tts` supporting **Gemini 2.5 Flash TTS**, **Azure `SreymomNeural`/`PisethNeural`**, **Vercel AI Gateway**, **Edge Browser Natural Neural**, and **PA-Boosted Standard** + `@vercel/functions` custom metrics), and team-shared configuration (`GET`/`PUT /api/voice-announce/config`).
+  - **Neon Postgres (`neondb`) status:** Team-shared Neural Voice engine keys/preferences persist in the existing `ks_app_state` table under `voice_announce_engine_config_v1` (while UI preferences and recent plate chips stay in `localStorage`), so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
 - **Live Tablet Boarding Sheet (`/boarding` + Embedded Header Toggle + Row Launchers):**
   - Added full live 15-seat BookMeBus passenger boarding sheet (`src/app/boarding/page.tsx`, `src/components/boarding-workspace.tsx`, `src/components/boarding-ink-pad.tsx`, `src/lib/bookmebus-bot.ts`, `/api/bookmebus/boarding`, `/api/bookmebus/boarding/notes`) accessible from `/boarding`, the header **Boarding List** button, or **Boarding List →** on any **BookMeBus Live** row.
   - Supports 6-second live polling with seat diff alerts (`new_booking`, `seat_changed`, `info_updated`), Demo Mode simulation, seat-anchored stylus/touch drawing (pens, highlighter, eraser, scroll, stylus-only toggle, 50-step Undo), and per-seat boarding checkmarks.
