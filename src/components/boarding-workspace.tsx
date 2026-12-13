@@ -40,6 +40,12 @@ interface BoardingWorkspaceProps {
   embedded?: boolean;
   onCloseEmbedded?: () => void;
   onExternalOpenLogin?: () => void;
+  onOpenVoiceAnnounce?: (payload: {
+    originId: number;
+    destinationId: number;
+    departureTime: string;
+    plateNumber: string;
+  }) => void;
 }
 
 type HistoryAction =
@@ -834,6 +840,7 @@ export function BoardingWorkspace({
   embedded = false,
   onCloseEmbedded,
   onExternalOpenLogin,
+  onOpenVoiceAnnounce,
 }: BoardingWorkspaceProps) {
   const [demoMode, setDemoMode] = useState(initialDemoMode);
   const [originId, setOriginId] = useState(initialOriginId);
@@ -1479,6 +1486,24 @@ export function BoardingWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onOpenVoiceAnnounce && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenVoiceAnnounce({
+                      originId: grid.originId || originId,
+                      destinationId: grid.destinationId || destinationId,
+                      departureTime: grid.selectedTrip?.departureTime || timeHint || "09:00 AM",
+                      plateNumber: grid.plateNumber || "",
+                    })
+                  }
+                  title="Announce this departure in Khmer & English on lobby speaker"
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+                >
+                  🔊 Announce
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => handleSwitchMode(!demoMode)}
@@ -1528,6 +1553,24 @@ export function BoardingWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onOpenVoiceAnnounce && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenVoiceAnnounce({
+                      originId: grid.originId || originId,
+                      destinationId: grid.destinationId || destinationId,
+                      departureTime: grid.selectedTrip?.departureTime || timeHint || "09:00 AM",
+                      plateNumber: grid.plateNumber || "",
+                    })
+                  }
+                  title="Announce this departure in Khmer & English on lobby speaker"
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+                >
+                  🔊 Announce
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => handleSwitchMode(!demoMode)}

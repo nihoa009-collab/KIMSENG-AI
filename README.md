@@ -108,6 +108,12 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - **Persistence & Auto-Prune (`GET`/`PUT /api/bookmebus/boarding/notes`, `src/lib/boarding-store.ts`, `src/lib/db.ts`):**
   - Persists strokes and checked seats in Neon Postgres `ks_app_state` under `boarding_sheet:<sheetKey>` (with local `data/boarding-sheets.json` fallback when running without Postgres) and automatically prunes expired `boarding_sheet:%` rows in `pruneDatabaseHistory`.
 
+### 8. Bilingual Lobby Boarding Voice Announcer — Khmer + English (`🔊 Lobby Voice`, `src/components/voice-announce-workspace.tsx`)
+- **Launch Paths:** Top header **`🔊 Lobby Voice`** category pill (`src/components/unified-dashboard.tsx`) and **`🔊 Announce`** 1-click trip launcher inside the **Live Passenger Boarding Sheet** (`src/components/boarding-workspace.tsx`).
+- **Airport Chime & Dual-Language Sequence:** Web Audio API soft 3-note ascending airport chime (`1.5s`) + `0.5s` silence → native Khmer (`km`) MP3 speech → `1.0s` silence → native English (`en`) MP3 speech, with instant `⏹ Stop`, `Lobby Clear (0.9×)` / `Normal (1.0×)` speed, `1×` / `2×` repeat, volume control, and `⬇ Download Voice MP3`.
+- **3 Hospitality Presets & TTS Phonetics (`src/lib/voice-announce.ts`):** `Pre-Boarding Countdown` (`5/10/15/20 min` — Kimseng Express VIP hospitality, valuables, and restroom reminder), `Now Boarding`, and `Final Boarding Call`, with automatic Khmer route mapping (`VOICE_LOCATIONS`), hyphen-free phonetic plate pronunciation (`2AK 57-01` → `២ អេ ខេ, ៥៧, សូន្យ ១`), natural Khmer `:00` time phrasing, live BookMeBus trip/plate quick-fill, saved recent plate chips in `localStorage` (`ks_voice_recent_plates_v1` / `ks_voice_announce_prefs_v1`), and side-by-side editable Khmer/English script boxes.
+- **Server TTS Endpoint & Custom Metrics (`POST /api/voice-announce/tts`):** Sentence-boundary chunking (`<= 170` chars via `splitTextIntoTtsChunks`), parallel MP3 synthesis and concatenation (`combinedBase64Mp3`), and Vercel Custom Metrics (`voice_announce.tts`, `voice_announce.tts.duration_ms` via `@vercel/functions`).
+
 ---
 
 ## Project Structure
@@ -117,6 +123,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/lib/parser.ts` — Kimseng Express parser (Telegram + Reservation Detail)
   - `src/lib/bookmebus-parser.ts` — BookMeBus ticket parser & Cambodia/foreign phone classifier
   - `src/lib/driver-print.ts` — Phone/Khmer wait-location extractor, QR removal, zero top margin, and Driver Box injector (above `Thank you!`)
+  - `src/lib/voice-announce.ts` — Bilingual Khmer/English boarding script builder, Khmer route map (`VOICE_LOCATIONS`), and phonetic plate/time TTS formatter
 - **Automation Engines & Session Infrastructure**
   - `src/lib/kimseng-bot.ts` — Kimseng REST API + Playwright automation & occupied-seat booker inspector
   - `src/lib/bookmebus-bot.ts` — BookMeBus REST API + Playwright Hold + foreign-phone Edit automation
@@ -135,12 +142,14 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `/api/bookings`, `/api/bookings/[id]`, `/api/bookings/[id]/execute`, `/api/auth/kimseng`, `/api/transactions`
   - `/api/bookmebus/bookings`, `/api/bookmebus/bookings/[id]`, `/api/bookmebus/bookings/[id]/execute`, `/api/bookmebus/auth`, `/api/bookmebus/transactions`, `/api/bookmebus/reservations/[id]/print`
   - `/api/bookmebus/boarding` (`GET` live seat grid + notes), `/api/bookmebus/boarding/notes` (`GET`/`PUT` stylus annotations & boarding checkmarks)
+  - `/api/voice-announce/tts` (`POST` Khmer + English MP3 synthesis + `@vercel/functions` custom metrics)
   - `/api/extension/download` (`?format=json` for direct folder save, default `?format=zip` archive), `/api/db/maintenance`
 - **UI Components & Chrome Extension**
   - `src/app/page.tsx` & `src/components/portal-shell.tsx` — Entry shell & Suspense data loader
   - `src/app/boarding/page.tsx` — Standalone Live Tablet Boarding Sheet route (`/boarding`)
-  - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, header auth pills, **Boarding List** view toggle, merged queue, and live tabs
-  - `src/components/boarding-workspace.tsx` & `src/components/boarding-ink-pad.tsx` — Live 15-seat boarding workspace, 6s diff polling, and seat-anchored virtual stylus ink pad
+  - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, header auth pills, **Boarding List** & **🔊 Lobby Voice** view toggles, merged queue, and live tabs
+  - `src/components/boarding-workspace.tsx` & `src/components/boarding-ink-pad.tsx` — Live 15-seat boarding workspace (with **🔊 Announce** shortcut), 6s diff polling, and seat-anchored virtual stylus ink pad
+  - `src/components/voice-announce-workspace.tsx` — Bilingual Khmer + English Lobby PA voice announcer console, Web Audio airport chime, BookMeBus trip quick-fill, and live script editors
   - `src/components/booking-card.tsx` & `src/components/bookmebus-card.tsx` — Queue item cards, inline editors, and Occupied Seat Info panel
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
   - `src/components/extension-download-modal.tsx` — Team installer modal (`Save Extension Folder` via `showDirectoryPicker` + ZIP fallback)
@@ -170,8 +179,11 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ---
 
-## Current Session Status (2026-12-12)
+## Current Session Status (2026-12-13)
 
+- **Bilingual Lobby Boarding Voice Announcer (`🔊 Lobby Voice`):**
+  - Added the **`🔊 Lobby Voice`** header category pill (`src/components/unified-dashboard.tsx`), **`🔊 Announce`** trip launcher in `BoardingWorkspace`, Web Audio 3-note airport chime (`1.5s` + `0.5s` pause) → Khmer (`km`) → `1.0s` pause → English (`en`) MP3 playback console (`src/components/voice-announce-workspace.tsx`), phonetic plate/time script builder (`src/lib/voice-announce.ts`), and `POST /api/voice-announce/tts` with `@vercel/functions` custom metrics (`voice_announce.tts`, `voice_announce.tts.duration_ms`).
+  - **Neon Postgres (`neondb`) status:** Voice announcer preferences (`ks_voice_announce_prefs_v1`) and recent vehicle plate chips (`ks_voice_recent_plates_v1`) are persisted client-side in browser `localStorage` while live trip quick-fill reuses the existing read-only `/api/bookmebus/boarding` flow — so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
 - **Live Tablet Boarding Sheet (`/boarding` + Embedded Header Toggle + Row Launchers):**
   - Added full live 15-seat BookMeBus passenger boarding sheet (`src/app/boarding/page.tsx`, `src/components/boarding-workspace.tsx`, `src/components/boarding-ink-pad.tsx`, `src/lib/bookmebus-bot.ts`, `/api/bookmebus/boarding`, `/api/bookmebus/boarding/notes`) accessible from `/boarding`, the header **Boarding List** button, or **Boarding List →** on any **BookMeBus Live** row.
   - Supports 6-second live polling with seat diff alerts (`new_booking`, `seat_changed`, `info_updated`), Demo Mode simulation, seat-anchored stylus/touch drawing (pens, highlighter, eraser, scroll, stylus-only toggle, 50-step Undo), and per-seat boarding checkmarks.

@@ -7,8 +7,13 @@ import { BookMeBusCard } from "@/components/bookmebus-card";
 import { BookMeBusTransactionList } from "@/components/bookmebus-transaction-list";
 import { ExtensionDownloadModal } from "@/components/extension-download-modal";
 import { TransactionList } from "@/components/transaction-list";
+import { VoiceAnnounceWorkspace } from "@/components/voice-announce-workspace";
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
-import { BOOKMEBUS_BASE_URL, resolveBookMeBusLocationId } from "@/constants/bookmebus";
+import {
+  BOOKMEBUS_BASE_URL,
+  getBookMeBusLocationName,
+  resolveBookMeBusLocationId,
+} from "@/constants/bookmebus";
 import { KIMSENG_BASE_URL } from "@/constants/routes";
 import { buildBoardingUrlFromLiveRow } from "@/lib/bookmebus-parser";
 import type { DatabaseStorageStats, PruneDatabaseResult } from "@/lib/db";
@@ -56,7 +61,7 @@ export function UnifiedDashboard({
   initialDbStats,
   initialTodayDates,
 }: UnifiedDashboardProps) {
-  const [activeTopView, setActiveTopView] = useState<"booking" | "boarding">("booking");
+  const [activeTopView, setActiveTopView] = useState<"booking" | "boarding" | "voice">("booking");
   const [boardingNav, setBoardingNav] = useState(() => ({
     originId: 1,
     destinationId: 6,
@@ -65,6 +70,13 @@ export function UnifiedDashboard({
     timeHint: "",
     keyNonce: 0,
   }));
+  const [voiceNav, setVoiceNav] = useState({
+    originName: "Phnom Penh",
+    destinationName: "Kampot",
+    departureTime: "09:00 AM",
+    plateNumber: "2AK 57-01",
+    keyNonce: 0,
+  });
   const [rawText, setRawText] = useState("");
   const [dryRun, setDryRun] = useState(false);
   const [showBrowser, setShowBrowser] = useState(false);
@@ -1210,6 +1222,23 @@ export function UnifiedDashboard({
               {activeTopView === "boarding" ? "✓ Boarding List" : "Boarding List"}
             </button>
 
+            {/* Lobby Boarding Voice Announcer Toggle Button */}
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTopView((prev) => (prev === "voice" ? "booking" : "voice"))
+              }
+              title="Open Khmer + English lobby boarding voice announcer"
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
+                activeTopView === "voice"
+                  ? "border-sky-600 bg-sky-600 text-white shadow-sm hover:bg-sky-700"
+                  : "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+              )}
+            >
+              {activeTopView === "voice" ? "✓ 🔊 Lobby Voice" : "🔊 Lobby Voice"}
+            </button>
+
             {/* Neon DB Storage Meter + Manual Prune */}
             {dbStats?.configured && (
               <div
@@ -1281,6 +1310,16 @@ export function UnifiedDashboard({
             embedded
             onCloseEmbedded={() => setActiveTopView("booking")}
             onExternalOpenLogin={openBmbLoginModal}
+            onOpenVoiceAnnounce={({ originId, destinationId, departureTime, plateNumber }) => {
+              setVoiceNav((prev) => ({
+                originName: getBookMeBusLocationName(originId),
+                destinationName: getBookMeBusLocationName(destinationId),
+                departureTime: departureTime || "09:00 AM",
+                plateNumber: plateNumber || "2AK 57-01",
+                keyNonce: prev.keyNonce + 1,
+              }));
+              setActiveTopView("voice");
+            }}
             initialGrid={null}
             initialAnnotations={null}
             initialAuthStatus={bmbAuth}
@@ -1296,6 +1335,18 @@ export function UnifiedDashboard({
                 bmbAuth.hasEnvCredentials
               )
             }
+          />
+        ) : activeTopView === "voice" ? (
+          <VoiceAnnounceWorkspace
+            key={voiceNav.keyNonce}
+            embedded
+            onCloseEmbedded={() => setActiveTopView("booking")}
+            bmbAuthStatus={bmbAuth}
+            initialTodayDates={initialTodayDates}
+            initialOriginName={voiceNav.originName}
+            initialDestinationName={voiceNav.destinationName}
+            initialDepartureTime={voiceNav.departureTime}
+            initialPlateNumber={voiceNav.plateNumber}
           />
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
