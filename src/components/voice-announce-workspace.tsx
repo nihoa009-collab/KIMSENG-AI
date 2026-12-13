@@ -78,8 +78,25 @@ interface BrowserVoicesSummary {
   kmVoices: SpeechSynthesisVoice[];
 }
 
+interface MasterTimeline {
+  chimeEnd: number;
+  kmStart: number;
+  kmEnd: number;
+  enStart: number;
+  enEnd: number;
+  totalDuration: number;
+}
+
+interface RenderedMasterEntry {
+  wavBlob: Blob;
+  buffer: AudioBuffer;
+  timeline: MasterTimeline;
+}
+
 const PREFS_STORAGE_KEY = "ks_voice_announce_prefs_v1";
 const PLATES_STORAGE_KEY = "ks_voice_recent_plates_v1";
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
 const DEFAULT_PLATES = ["2AK 57-01"];
 const QUICK_TIME_CHIPS = [
   "07:00 AM",
@@ -112,6 +129,48 @@ function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
+}
+
+function audioBufferToWavBlob(buffer: AudioBuffer): Blob {
+  const sampleRate = buffer.sampleRate;
+  const channelData = buffer.getChannelData(0);
+  const numSamples = channelData.length;
+  const dataBytes = numSamples * 2;
+  const arrayBuffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(arrayBuffer);
+
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i += 1) {
+    let s = channelData[i];
+    if (s > 0.92 || s < -0.92) {
+      s = Math.tanh(s);
+    }
+    const clamped = Math.max(-1, Math.min(1, s));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    offset += 2;
+  }
+
+  return new Blob([arrayBuffer], { type: "audio/wav" });
 }
 
 function formatStageLabel(stage: PlaybackStage): string {
@@ -223,6 +282,9 @@ export function VoiceAnnounceWorkspace({
   // Playback state
   const [stage, setStage] = useState<PlaybackStage>("idle");
   const [activeVoiceLabel, setActiveVoiceLabel] = useState<string>("");
+  const [masteredAudioUrl, setMasteredAudioUrl] = useState<string | null>(null);
+  const [isAutomatedPreviewTab, setIsAutomatedPreviewTab] = useState(false);
+  const [copiedLocalUrl, setCopiedLocalUrl] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
 
@@ -238,8 +300,13 @@ export function VoiceAnnounceWorkspace({
   const abortRef = useRef<AbortController | null>(null);
   const activeSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const activeAudioCtxRef = useRef<AudioContext | null>(null);
+  const playerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const audioUnlockedRef = useRef(false);
+  const masteredUrlRef = useRef<string | null>(null);
   const activeTimerRef = useRef<number | null>(null);
+  const activeTimelineTimerRef = useRef<number | null>(null);
   const cacheRef = useRef<Map<string, TtsCacheEntry>>(new Map());
+  const renderedCacheRef = useRef<Map<string, RenderedMasterEntry>>(new Map());
   const prefsHydratedRef = useRef(false);
 
   const canUseBookMeBus =
@@ -397,6 +464,14 @@ export function VoiceAnnounceWorkspace({
     };
   }, []);
 
+  // Detect automated side-panel preview tabs (host mutes speaker output)
+  useEffect(() => {
+    if (typeof navigator !== "undefined" && navigator.webdriver) {
+      const timer = window.setTimeout(() => setIsAutomatedPreviewTab(true), 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
+
   const savePlateChip = useCallback((rawPlate: string) => {
     const normalized = rawPlate.trim().toUpperCase();
     if (!normalized) return;
@@ -455,6 +530,21 @@ export function VoiceAnnounceWorkspace({
       window.clearTimeout(activeTimerRef.current);
       activeTimerRef.current = null;
     }
+    if (activeTimelineTimerRef.current !== null) {
+      window.clearInterval(activeTimelineTimerRef.current);
+      activeTimelineTimerRef.current = null;
+    }
+    if (playerAudioRef.current) {
+      try {
+        playerAudioRef.current.ontimeupdate = null;
+        playerAudioRef.current.onended = null;
+        playerAudioRef.current.onerror = null;
+        playerAudioRef.current.pause();
+        playerAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
+    }
     if (activeSourceRef.current) {
       try {
         activeSourceRef.current.stop();
@@ -477,6 +567,10 @@ export function VoiceAnnounceWorkspace({
   useEffect(() => {
     return () => {
       stopPlayback();
+      if (masteredUrlRef.current) {
+        URL.revokeObjectURL(masteredUrlRef.current);
+        masteredUrlRef.current = null;
+      }
       if (activeAudioCtxRef.current) {
         try {
           void activeAudioCtxRef.current.close();
@@ -487,6 +581,39 @@ export function VoiceAnnounceWorkspace({
       }
     };
   }, [stopPlayback]);
+
+  /**
+   * Unlocks Web Audio & HTMLAudioElement synchronously inside the click handler
+   * BEFORE any async network fetch so transient browser user-activation is never lost.
+   */
+  const unlockAudioOnUserGesture = useCallback(() => {
+    if (typeof window === "undefined") return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      if (!activeAudioCtxRef.current || activeAudioCtxRef.current.state === "closed") {
+        activeAudioCtxRef.current = new AudioCtx();
+      }
+      if (activeAudioCtxRef.current.state === "suspended") {
+        void activeAudioCtxRef.current.resume().catch(() => undefined);
+      }
+    }
+
+    if (!playerAudioRef.current) {
+      playerAudioRef.current = new Audio();
+    }
+    if (!audioUnlockedRef.current && playerAudioRef.current) {
+      audioUnlockedRef.current = true;
+      try {
+        playerAudioRef.current.src = SILENT_WAV_DATA_URI;
+        playerAudioRef.current.volume = 0.01;
+        void playerAudioRef.current.play().catch(() => undefined);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
 
   const getOrCreateAudioContext = useCallback(async (): Promise<AudioContext> => {
     const AudioCtx =
@@ -522,14 +649,14 @@ export function VoiceAnnounceWorkspace({
       if (runIdRef.current !== runId) return false;
       const ctx = await getOrCreateAudioContext();
 
-      // Soft 3-note ascending airport terminal bell (G4 -> B4 -> D5) balanced cleanly under voice
+      // Soft 3-note ascending airport terminal bell (G4 -> B4 -> D5)
       const notes = [
         { freq: 392.0, offset: 0.0, duration: 0.58 },
         { freq: 493.88, offset: 0.42, duration: 0.62 },
         { freq: 587.33, offset: 0.84, duration: 0.72 },
       ];
       const now = ctx.currentTime;
-      const masterGain = 0.18 * volume;
+      const masterGain = 0.2 * volume;
 
       for (const note of notes) {
         const start = now + note.offset;
@@ -571,101 +698,336 @@ export function VoiceAnnounceWorkspace({
   );
 
   /**
-   * Plays synthesized audio through a broadcast PA mastering chain:
-   * 85Hz high-pass -> +3dB warmth -> +4.5dB 2.75kHz clarity -> 4.5:1 compressor -> PA makeup gain -> limiter.
+   * Renders the full pass (optional chime + normalized PA-mastered Khmer + 1s pause + English)
+   * offline into a single crisp 24kHz 16-bit WAV Blob.
    */
-  const playMasteredAudioBase64 = useCallback(
-    async (base64Audio: string, runId: number): Promise<boolean> => {
-      if (runIdRef.current !== runId) return false;
-      const ctx = await getOrCreateAudioContext();
-      const rawBytes = base64ToUint8Array(base64Audio);
-      const arrayBuf = rawBytes.buffer.slice(
-        rawBytes.byteOffset,
-        rawBytes.byteOffset + rawBytes.byteLength
-      );
+  const renderMasteredAnnouncementWav = useCallback(
+    async (
+      tts: TtsCacheEntry,
+      includeChime: boolean
+    ): Promise<RenderedMasterEntry> => {
+      const renderKey = `${tts.engineUsed}|${tts.combinedBase64Audio.slice(0, 64)}|${tts.combinedBase64Audio.length}|${includeChime}|${paBoost}|${speed}`;
+      const existing = renderedCacheRef.current.get(renderKey);
+      if (existing) return existing;
 
-      const audioBuffer = await ctx.decodeAudioData(arrayBuf);
-      if (runIdRef.current !== runId) return false;
+      const decodeCtx = new OfflineAudioContext(1, 1, 24000);
+      const decodeSegment = async (seg?: TtsSynthesizedSegment): Promise<AudioBuffer[]> => {
+        if (!seg) return [];
+        const chunks = seg.chunksBase64?.length ? seg.chunksBase64 : [seg.base64Audio];
+        const buffers: AudioBuffer[] = [];
+        for (const b64 of chunks) {
+          const rawBytes = base64ToUint8Array(b64);
+          const arrayBuf = rawBytes.buffer.slice(
+            rawBytes.byteOffset,
+            rawBytes.byteOffset + rawBytes.byteLength
+          );
+          const decoded = await decodeCtx.decodeAudioData(arrayBuf);
+          buffers.push(decoded);
+        }
+        return buffers;
+      };
 
-      return new Promise<boolean>((resolve) => {
-        const source = ctx.createBufferSource();
-        source.buffer = audioBuffer;
-        source.playbackRate.value = speed;
+      const kmSeg = tts.segments.find((s) => s.lang === "km");
+      const enSeg = tts.segments.find((s) => s.lang === "en");
+      const [kmBuffers, enBuffers] = await Promise.all([
+        decodeSegment(kmSeg),
+        decodeSegment(enSeg),
+      ]);
 
-        const highPass = ctx.createBiquadFilter();
+      let cursor = includeChime ? 2.05 : 0; // 1.55s chime + 0.5s pause
+      const chimeEnd = includeChime ? 1.55 : 0;
+
+      const scheduledItems: Array<{ buffer: AudioBuffer; startSec: number }> = [];
+      const kmStart = cursor;
+      for (let i = 0; i < kmBuffers.length; i += 1) {
+        const buf = kmBuffers[i];
+        scheduledItems.push({ buffer: buf, startSec: cursor });
+        cursor += buf.duration / speed;
+        if (i + 1 < kmBuffers.length) {
+          cursor += 0.15;
+        }
+      }
+      const kmEnd = cursor;
+
+      if (kmBuffers.length > 0 && enBuffers.length > 0) {
+        cursor += 1.0; // 1.0s pause between Khmer and English
+      }
+
+      const enStart = cursor;
+      for (let i = 0; i < enBuffers.length; i += 1) {
+        const buf = enBuffers[i];
+        scheduledItems.push({ buffer: buf, startSec: cursor });
+        cursor += buf.duration / speed;
+        if (i + 1 < enBuffers.length) {
+          cursor += 0.15;
+        }
+      }
+      const enEnd = cursor;
+
+      const totalDuration = Math.max(0.5, cursor + 0.25);
+      const totalSamples = Math.max(1, Math.ceil(totalDuration * 24000));
+      const offlineCtx = new OfflineAudioContext(1, totalSamples, 24000);
+
+      if (includeChime) {
+        const notes = [
+          { freq: 392.0, offset: 0.0, duration: 0.58 },
+          { freq: 493.88, offset: 0.42, duration: 0.62 },
+          { freq: 587.33, offset: 0.84, duration: 0.72 },
+        ];
+        const chimeGainLevel = 0.2;
+        for (const note of notes) {
+          const start = note.offset;
+          const end = start + note.duration;
+          const oscFundamental = offlineCtx.createOscillator();
+          const oscHarmonic = offlineCtx.createOscillator();
+          const gain = offlineCtx.createGain();
+          const harmonicGain = offlineCtx.createGain();
+
+          oscFundamental.type = "sine";
+          oscFundamental.frequency.setValueAtTime(note.freq, start);
+          oscHarmonic.type = "triangle";
+          oscHarmonic.frequency.setValueAtTime(note.freq * 2, start);
+
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.linearRampToValueAtTime(chimeGainLevel, start + 0.025);
+          gain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+          harmonicGain.gain.setValueAtTime(0.0001, start);
+          harmonicGain.gain.linearRampToValueAtTime(chimeGainLevel * 0.16, start + 0.02);
+          harmonicGain.gain.exponentialRampToValueAtTime(0.0001, start + note.duration * 0.65);
+
+          oscFundamental.connect(gain);
+          oscHarmonic.connect(harmonicGain);
+          harmonicGain.connect(gain);
+          gain.connect(offlineCtx.destination);
+
+          oscFundamental.start(start);
+          oscHarmonic.start(start);
+          oscFundamental.stop(end + 0.02);
+          oscHarmonic.stop(end + 0.02);
+        }
+      }
+
+      if (scheduledItems.length > 0) {
+        const highPass = offlineCtx.createBiquadFilter();
         highPass.type = "highpass";
         highPass.frequency.value = 85;
 
-        const warmth = ctx.createBiquadFilter();
+        const warmth = offlineCtx.createBiquadFilter();
         warmth.type = "lowshelf";
         warmth.frequency.value = 190;
         warmth.gain.value = 3.0;
 
-        const presence = ctx.createBiquadFilter();
+        const presence = offlineCtx.createBiquadFilter();
         presence.type = "peaking";
         presence.frequency.value = 2750;
         presence.Q.value = 1.1;
         presence.gain.value = paBoost > 1 ? 4.5 : 2.0;
 
-        const compressor = ctx.createDynamicsCompressor();
+        const compressor = offlineCtx.createDynamicsCompressor();
         compressor.threshold.value = -22;
         compressor.knee.value = 12;
         compressor.ratio.value = 4.5;
         compressor.attack.value = 0.003;
         compressor.release.value = 0.18;
 
-        const makeupGain = ctx.createGain();
-        makeupGain.gain.value = paBoost * volume;
+        const makeupGain = offlineCtx.createGain();
+        makeupGain.gain.value = paBoost;
 
-        const limiter = ctx.createDynamicsCompressor();
+        const limiter = offlineCtx.createDynamicsCompressor();
         limiter.threshold.value = -1.0;
         limiter.knee.value = 0;
         limiter.ratio.value = 20;
         limiter.attack.value = 0.001;
         limiter.release.value = 0.08;
 
-        source.connect(highPass);
         highPass.connect(warmth);
         warmth.connect(presence);
         presence.connect(compressor);
         compressor.connect(makeupGain);
         makeupGain.connect(limiter);
-        limiter.connect(ctx.destination);
+        limiter.connect(offlineCtx.destination);
 
-        activeSourceRef.current = source;
-
-        source.onended = () => {
-          if (activeSourceRef.current === source) {
-            activeSourceRef.current = null;
+        for (const item of scheduledItems) {
+          // Peak-normalize quiet TTS audio before entering the PA chain
+          const chan = item.buffer.getChannelData(0);
+          let maxAbs = 0;
+          for (let i = 0; i < chan.length; i += 1) {
+            const abs = Math.abs(chan[i]);
+            if (abs > maxAbs) maxAbs = abs;
           }
-          try {
-            source.disconnect();
-          } catch {
-            // ignore
-          }
-          resolve(runIdRef.current === runId);
-        };
+          const normGainVal = maxAbs > 0.005 ? Math.min(3.5, 0.9 / maxAbs) : 1;
 
-        source.start(0);
-      });
-    },
-    [getOrCreateAudioContext, paBoost, speed, volume]
-  );
+          const normGain = offlineCtx.createGain();
+          normGain.gain.value = normGainVal;
 
-  const playSegmentChunks = useCallback(
-    async (seg: TtsSynthesizedSegment, runId: number): Promise<boolean> => {
-      const list = seg.chunksBase64?.length ? seg.chunksBase64 : [seg.base64Audio];
-      for (let i = 0; i < list.length; i += 1) {
-        const ok = await playMasteredAudioBase64(list[i], runId);
-        if (!ok) return false;
-        if (i + 1 < list.length) {
-          const okBreath = await waitMs(150, runId);
-          if (!okBreath) return false;
+          const source = offlineCtx.createBufferSource();
+          source.buffer = item.buffer;
+          source.playbackRate.value = speed;
+
+          source.connect(normGain);
+          normGain.connect(highPass);
+          source.start(item.startSec);
         }
       }
-      return true;
+
+      const renderedBuffer = await offlineCtx.startRendering();
+      const wavBlob = audioBufferToWavBlob(renderedBuffer);
+      const entry: RenderedMasterEntry = {
+        wavBlob,
+        buffer: renderedBuffer,
+        timeline: {
+          chimeEnd,
+          kmStart,
+          kmEnd,
+          enStart,
+          enEnd,
+          totalDuration,
+        },
+      };
+
+      renderedCacheRef.current.set(renderKey, entry);
+      if (renderedCacheRef.current.size > 16) {
+        const oldest = renderedCacheRef.current.keys().next().value;
+        if (oldest) renderedCacheRef.current.delete(oldest);
+      }
+      return entry;
     },
-    [playMasteredAudioBase64, waitMs]
+    [paBoost, speed]
+  );
+
+  const stageFromTime = useCallback(
+    (t: number, timeline: MasterTimeline, includeChime: boolean): PlaybackStage => {
+      if (includeChime) {
+        if (t < timeline.chimeEnd) return "chime";
+        if (t < timeline.kmStart) return "chime_pause";
+      }
+      if (timeline.kmEnd > timeline.kmStart && t < timeline.kmEnd) {
+        return "speaking_km";
+      }
+      if (
+        timeline.kmEnd > timeline.kmStart &&
+        timeline.enEnd > timeline.enStart &&
+        t < timeline.enStart
+      ) {
+        return "inter_pause";
+      }
+      if (timeline.enEnd > timeline.enStart && t <= timeline.enEnd + 0.3) {
+        return "speaking_en";
+      }
+      return "speaking_en";
+    },
+    []
+  );
+
+  const updateMasteredUrl = useCallback((wavBlob: Blob): string => {
+    if (masteredUrlRef.current) {
+      URL.revokeObjectURL(masteredUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(wavBlob);
+    masteredUrlRef.current = nextUrl;
+    setMasteredAudioUrl(nextUrl);
+    if (playerAudioRef.current) {
+      playerAudioRef.current.src = nextUrl;
+    }
+    return nextUrl;
+  }, []);
+
+  const playMasteredEntry = useCallback(
+    async (
+      rendered: RenderedMasterEntry,
+      wavUrl: string,
+      includeChime: boolean,
+      runId: number
+    ): Promise<boolean> => {
+      if (runIdRef.current !== runId) return false;
+      setStage(stageFromTime(0, rendered.timeline, includeChime));
+
+      const audio = playerAudioRef.current ?? new Audio();
+      playerAudioRef.current = audio;
+
+      try {
+        const finished = await new Promise<boolean>((resolve, reject) => {
+          if (runIdRef.current !== runId) {
+            resolve(false);
+            return;
+          }
+
+          audio.pause();
+          if (audio.src !== wavUrl) {
+            audio.src = wavUrl;
+          }
+          audio.volume = volume;
+          audio.currentTime = 0;
+
+          audio.ontimeupdate = () => {
+            if (runIdRef.current !== runId) return;
+            setStage(stageFromTime(audio.currentTime, rendered.timeline, includeChime));
+          };
+          audio.onended = () => {
+            audio.ontimeupdate = null;
+            resolve(runIdRef.current === runId);
+          };
+          audio.onerror = () => {
+            audio.ontimeupdate = null;
+            reject(new Error("HTMLAudioElement failed to play mastered WAV."));
+          };
+
+          audio.play().catch((err) => {
+            audio.ontimeupdate = null;
+            reject(err instanceof Error ? err : new Error("Playback blocked by browser."));
+          });
+        });
+        return finished;
+      } catch {
+        // Fallback: play rendered AudioBuffer directly via unlocked Web Audio context
+        const ctx = await getOrCreateAudioContext();
+        if (ctx.state === "suspended") {
+          await ctx.resume();
+        }
+        if (ctx.state !== "running") {
+          throw new Error(
+            "Browser blocked audio autoplay. Click the Play button on the Mastered Audio bar below."
+          );
+        }
+
+        return new Promise<boolean>((resolve) => {
+          if (runIdRef.current !== runId) {
+            resolve(false);
+            return;
+          }
+
+          const source = ctx.createBufferSource();
+          source.buffer = rendered.buffer;
+          const gain = ctx.createGain();
+          gain.gain.value = volume;
+          source.connect(gain);
+          gain.connect(ctx.destination);
+          activeSourceRef.current = source;
+
+          const startAt = ctx.currentTime;
+          activeTimelineTimerRef.current = window.setInterval(() => {
+            if (runIdRef.current !== runId) return;
+            const elapsed = Math.max(0, ctx.currentTime - startAt);
+            setStage(stageFromTime(elapsed, rendered.timeline, includeChime));
+          }, 150);
+
+          source.onended = () => {
+            if (activeTimelineTimerRef.current !== null) {
+              window.clearInterval(activeTimelineTimerRef.current);
+              activeTimelineTimerRef.current = null;
+            }
+            if (activeSourceRef.current === source) {
+              activeSourceRef.current = null;
+            }
+            resolve(runIdRef.current === runId);
+          };
+
+          source.start(0);
+        });
+      }
+    },
+    [getOrCreateAudioContext, stageFromTime, volume]
   );
 
   const speakBrowserNatural = useCallback(
@@ -807,6 +1169,7 @@ export function VoiceAnnounceWorkspace({
   const handlePlay = useCallback(
     async (modeOverride?: AnnouncementLanguageMode, skipChime = false) => {
       stopPlayback();
+      unlockAudioOnUserGesture();
       setErrorMsg(null);
 
       const effectiveMode = modeOverride ?? langMode;
@@ -880,38 +1243,15 @@ export function VoiceAnnounceWorkspace({
         const tts = await synthesizeCloudSegments(effectiveMode, undefined, controller.signal);
         if (runIdRef.current !== runId) return;
 
+        const rendered = await renderMasteredAnnouncementWav(tts, shouldChime);
+        if (runIdRef.current !== runId) return;
+
+        const wavUrl = updateMasteredUrl(rendered.wavBlob);
         setActiveVoiceLabel(tts.voiceLabel);
-        const kmSeg = tts.segments.find((s) => s.lang === "km");
-        const enSeg = tts.segments.find((s) => s.lang === "en");
 
         for (let pass = 0; pass < effectiveRepeat; pass += 1) {
-          if (shouldChime) {
-            setStage("chime");
-            const okChime = await playAirportChime(runId);
-            if (!okChime) return;
-
-            setStage("chime_pause");
-            const okPause = await waitMs(500, runId);
-            if (!okPause) return;
-          }
-
-          if (kmSeg) {
-            setStage("speaking_km");
-            const okKm = await playSegmentChunks(kmSeg, runId);
-            if (!okKm) return;
-          }
-
-          if (kmSeg && enSeg) {
-            setStage("inter_pause");
-            const okInter = await waitMs(1000, runId);
-            if (!okInter) return;
-          }
-
-          if (enSeg) {
-            setStage("speaking_en");
-            const okEn = await playSegmentChunks(enSeg, runId);
-            if (!okEn) return;
-          }
+          const okPlay = await playMasteredEntry(rendered, wavUrl, shouldChime, runId);
+          if (!okPlay) return;
 
           if (pass + 1 < effectiveRepeat) {
             setStage("repeat_pause");
@@ -942,13 +1282,16 @@ export function VoiceAnnounceWorkspace({
       langMode,
       plateNumber,
       playAirportChime,
-      playSegmentChunks,
+      playMasteredEntry,
+      renderMasteredAnnouncementWav,
       repeatCount,
       savePlateChip,
       shouldUseBrowserNatural,
       speakBrowserNatural,
       stopPlayback,
       synthesizeCloudSegments,
+      unlockAudioOnUserGesture,
+      updateMasteredUrl,
       voiceSource,
       waitMs,
     ]
@@ -956,6 +1299,7 @@ export function VoiceAnnounceWorkspace({
 
   const handleTestChime = useCallback(async () => {
     stopPlayback();
+    unlockAudioOnUserGesture();
     setErrorMsg(null);
     const runId = ++runIdRef.current;
     setStage("chime");
@@ -966,32 +1310,39 @@ export function VoiceAnnounceWorkspace({
         setStage("idle");
       }
     }
-  }, [playAirportChime, stopPlayback]);
+  }, [playAirportChime, stopPlayback, unlockAudioOnUserGesture]);
 
   const handleDownloadAudio = useCallback(async () => {
     setErrorMsg(null);
     setIsDownloading(true);
     try {
       const tts = await synthesizeCloudSegments(langMode);
-      const bytes = base64ToUint8Array(tts.combinedBase64Audio);
-      const blob = new Blob([bytes], { type: tts.mimeType });
-      const url = URL.createObjectURL(blob);
+      const rendered = await renderMasteredAnnouncementWav(tts, chimeEnabled);
+      const url = updateMasteredUrl(rendered.wavBlob);
       const safeSlug = `${originLoc.englishName}-${destLoc.englishName}-${departureTime}`
         .replace(/[^a-zA-Z0-9]+/g, "-")
         .replace(/^-|-$/g, "");
       const link = document.createElement("a");
       link.href = url;
-      link.download = `KS-Voice-${safeSlug || "Announcement"}.${tts.downloadExt}`;
+      link.download = `KS-Voice-${safeSlug || "Announcement"}.wav`;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      URL.revokeObjectURL(url);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to download voice file.");
     } finally {
       setIsDownloading(false);
     }
-  }, [departureTime, destLoc.englishName, langMode, originLoc.englishName, synthesizeCloudSegments]);
+  }, [
+    chimeEnabled,
+    departureTime,
+    destLoc.englishName,
+    langMode,
+    originLoc.englishName,
+    renderMasteredAnnouncementWav,
+    synthesizeCloudSegments,
+    updateMasteredUrl,
+  ]);
 
   const handleSaveEngineConfig = async (
     e: React.FormEvent,
@@ -1350,6 +1701,33 @@ export function VoiceAnnounceWorkspace({
           </div>
         )}
       </div>
+
+      {isAutomatedPreviewTab && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+          <span>
+            🔇 <strong>Automated preview tabs mute computer speaker output.</strong> Open{" "}
+            <code className="rounded bg-amber-100 px-1 py-0.5 font-mono dark:bg-amber-900/60">
+              {typeof window !== "undefined" ? window.location.origin : "http://localhost:3000"}
+            </code>{" "}
+            in <strong>Microsoft Edge</strong> or <strong>Google Chrome</strong> to hear live
+            speaker audio (Edge also includes free Khmer Sreymom/Piseth Natural voices).
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const url =
+                typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
+              void navigator.clipboard?.writeText(url).then(() => {
+                setCopiedLocalUrl(true);
+                window.setTimeout(() => setCopiedLocalUrl(false), 2000);
+              });
+            }}
+            className="shrink-0 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+          >
+            {copiedLocalUrl ? "✓ Copied!" : "📋 Copy App URL"}
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div className="flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200">
@@ -1716,7 +2094,36 @@ export function VoiceAnnounceWorkspace({
             onClick={() => void handleDownloadAudio()}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
-            {isDownloading ? "Generating Audio..." : "⬇ Download Voice Audio"}
+            {isDownloading ? "Generating Mastered WAV..." : "⬇ Download Mastered WAV"}
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-slate-700 dark:bg-slate-800">
+            <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              {masteredAudioUrl ? "Mastered Audio:" : "Audio Player:"}
+            </span>
+            <audio ref={playerAudioRef} controls className="h-8 max-w-[260px]" />
+          </div>
+        </div>
+
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+          <span>
+            💡 If the player timer advances with no sound inside an IDE preview pane, open this
+            page in <strong>Microsoft Edge</strong> or <strong>Google Chrome</strong> for full
+            speaker output.
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              const url =
+                typeof window !== "undefined" ? window.location.href : "http://localhost:3000";
+              void navigator.clipboard?.writeText(url).then(() => {
+                setCopiedLocalUrl(true);
+                window.setTimeout(() => setCopiedLocalUrl(false), 2000);
+              });
+            }}
+            className="shrink-0 rounded border border-slate-300 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            {copiedLocalUrl ? "✓ Copied URL!" : "📋 Copy URL for Edge / Chrome"}
           </button>
         </div>
       </div>
