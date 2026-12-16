@@ -1109,8 +1109,8 @@ export function UnifiedDashboard({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Single input automatically detects Telegram, BookMeBus Reservation, or 12go/SIMA
-              tickets and routes execution.
+              Single input automatically detects Telegram, BookMeBus Reservation, or
+              12go/SIMA/Memotechs tickets and routes execution.
             </p>
           </div>
 
@@ -1370,8 +1370,8 @@ export function UnifiedDashboard({
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Paste any booking text (Telegram, Reservation Detail, 12go/SIMA Ticket, or redBus
-                Phone Update). Automatically routes to Kimseng Express or BookMeBus.
+                Paste any booking text (Telegram, Reservation Detail, 12go/SIMA/Memotechs Ticket, or
+                redBus Phone Update). Automatically routes to Kimseng Express or BookMeBus.
               </p>
 
               <textarea
@@ -1379,7 +1379,7 @@ export function UnifiedDashboard({
                 onChange={(e) => setRawText(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
                 rows={16}
-                placeholder="Paste Telegram booking, Reservation No..., 12go/SIMA Ticket, or redBus booking text here..."
+                placeholder="Paste Telegram booking, Reservation No..., 12go/SIMA/Memotechs Ticket, or redBus booking text here..."
                 className="mt-3 w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-600"
               />
               <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">

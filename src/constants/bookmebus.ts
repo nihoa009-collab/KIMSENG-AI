@@ -104,7 +104,7 @@ export const BOOKMEBUS_AGENCIES: BookMeBusAgency[] = [
   { id: 8142, name: "V SILK", contactNumber: "015363628", address: "PHNOM PENH", aliases: ["v silk"] },
   { id: 8135, name: "WEB KS", contactNumber: "060786000", address: "PHNOM PENH", aliases: ["web ks", "kimseng - web", "kimseng-web"] },
   { id: 8147, name: "WHITE CONER", contactNumber: "098978585", address: "PHNOIM PENH", aliases: ["white coner", "white corner"] },
-  { id: 8136, name: "WOW NOW", contactNumber: "017786000", address: "PHNOM PENH", aliases: ["wow now"] },
+  { id: 8136, name: "WOW NOW", contactNumber: "017786000", address: "PHNOM PENH", aliases: ["wow now", "wownow", "memotechs", "memotechs integration"] },
   { id: 8146, name: "រស្មីផ្កាឈូក", contactNumber: "092289055", address: "PHNOM PENH", aliases: ["រស្មីផ្កាឈូក"] },
 ];
 
@@ -165,6 +165,7 @@ export function getBookMeBusLocationName(id: number | null): string {
  * Resolves the BookMeBus Agency according to explicit client mapping rules:
  * - "By: 12go Integration" -> SUNWAY (8134)
  * - "By: SIMA EXPRESS" -> SIMA (7599)
+ * - "By: Memotechs Integration" -> WOW NOW (8136)
  * - "Channel: Kimseng - WEB" -> WEB KS (8135)
  * - Otherwise matches by agency name/alias or contact phone.
  */
@@ -181,6 +182,9 @@ export function resolveBookMeBusAgency(
   }
   if (/\bsima\b/i.test(byNorm)) {
     return BOOKMEBUS_AGENCIES.find((a) => a.id === 7599) ?? null; // SIMA
+  }
+  if (/\bmemotechs?\b|\bwow\s*now\b/i.test(byNorm)) {
+    return BOOKMEBUS_AGENCIES.find((a) => a.id === 8136) ?? null; // WOW NOW
   }
   if (/\bkimseng\s*[-–]\s*web\b|\bweb\s*ks\b/i.test(channelNorm) || /\bweb\s*ks\b/i.test(byNorm)) {
     return BOOKMEBUS_AGENCIES.find((a) => a.id === 8135) ?? null; // WEB KS

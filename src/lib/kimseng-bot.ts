@@ -593,6 +593,14 @@ export function formatConflictBookerFeedback(
     };
   }
 
+  if (/memotechs?|wow\s*now/i.test(trimmedCreator)) {
+    return {
+      label: "WOW NOW",
+      phoneNumber: phone || undefined,
+      displayText: phone ? `WOW NOW — ${phone}` : "WOW NOW",
+    };
+  }
+
   if (/kimseng|kimsen/i.test(trimmedCreator)) {
     return {
       label: "Kimseng",

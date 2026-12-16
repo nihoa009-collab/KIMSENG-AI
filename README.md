@@ -53,7 +53,7 @@ No manual portal switcher or format selector is needed. Pasting single, multi-bl
 |---|---|---|
 | **Telegram Booking** (`--- [NEW BOOKING FROM ] ---`, `<Departure>`, `<Seat Number>`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s); uses Kimseng defaults | **Kimseng Express** |
 | **BookMeBus Reservation Detail** (`Reservation No....`, `Direction`, `Departure date`, `Departure time`, `Seat(s)` e.g. `VIP VAN (8)`) | Extracts **only** Route, Date (`DD-MM-YYYY`), Departure Time (`hh:mm AM/PM`), and Seat(s) (`"8"`); uses Kimseng defaults | **Kimseng Express** |
-| **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `Channel:`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>`; `Channel: Kimseng - WEB` → Agency **WEB KS** (`8135`), Description `WEB <Ticket ID>` | **BookMeBus** |
+| **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `Channel:`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>`; `By: Memotechs Integration` → Agency **WOW NOW** (`8136`), Description `WOW NOW <Ticket ID>`; `Channel: Kimseng - WEB` → Agency **WEB KS** (`8135`), Description `WEB <Ticket ID>` | **BookMeBus** |
 | **redBus Notification** (`New Ticket Booked on redBus`, `Phone:`, `PNR:`) | Extracts `PNR` and client `Phone` (ignoring `Boarding Point Contact`), looks up bare numeric `<PNR>` on BookMeBus (without `R-`, since BookMeBus search does not match the `R-` prefix), and updates `contact_phone` via 3 direct HTTP calls (`~1.5s`) | **BookMeBus (Edit Phone)** |
 
 ### 2. Execution Controls & Shortcuts
@@ -67,10 +67,11 @@ No manual portal switcher or format selector is needed. Pasting single, multi-bl
 Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or a booking rejection, KS BOT inspects `GET /api/booking/v1/{bookingId}` (`creator` + `passenger.phoneNumber`) and displays the holder inside **Occupied Seat Info**:
 - `Created By: 12go Integration` → **`SUNWAY`** + passenger phone number (with Copy button)
 - `Created By: SIMA EXPRESS` → **`Sima`** + passenger phone number (with Copy button)
+- `Created By: Memotechs Integration` → **`WOW NOW`** + passenger phone number (with Copy button)
 - `Created By: Kimseng Express` → **`Kimseng`** only (no phone number displayed)
 
 ### 4. BookMeBus Phone Handling (`src/lib/bookmebus-parser.ts`, `src/lib/bookmebus-bot.ts`)
-- Selects `Ticket type = Agency` (`SUNWAY` or `SIMA`) and sets Description (`SUNWAY KS...` / `SIMA KS...`).
+- Selects `Ticket type = Agency` (`SUNWAY`, `SIMA`, `WOW NOW`, or `WEB KS`) and sets Description (`SUNWAY KS...` / `SIMA KS...` / `WOW NOW KS...` / `WEB KS...`).
 - **Cambodia numbers** (`+855...`, `0...`) are filled directly into Mobile number and held.
 - **Foreign numbers** (non-`+855`) initially hold using **`012786000`**, then immediately update the held ticket's phone number to the customer's original international number.
 - **redBus Phone Update (`taskType: "edit_phone"`):** Searches bare numeric `<PNR>` (without `R-`, since BookMeBus search requires digits only), preserves existing reservation fields (`description`, `email`, `secondary_contact_phone`, `pickup_*`, `departure_time`), updates `contact_phone` to the client's number, and submits in 3 direct HTTP calls (`~1.5s`, live-verified end-to-end with `contact_phone` persistence check).
@@ -133,7 +134,7 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - `src/lib/device-session.ts` — `HttpOnly` `ks_device_id` cookie manager for per-staff portal sessions
 - **Constants & Types**
   - `src/constants/routes.ts`, `src/types/booking.ts` — Kimseng locations (`from`/`to` IDs) and queue/conflict types
-  - `src/constants/bookmebus.ts`, `src/types/bookmebus.ts` — BookMeBus locations, agency IDs (`SUNWAY` `8134`, `SIMA` `7599`, `WEB KS` `8135`), and queue types
+  - `src/constants/bookmebus.ts`, `src/types/bookmebus.ts` — BookMeBus locations, agency IDs (`SUNWAY` `8134`, `SIMA` `7599`, `WEB KS` `8135`, `WOW NOW` `8136`), and queue types
   - `src/types/boarding.ts` — Boarding seat-grid, check-in/header metadata, and diff-alert types
 - **Persistence Stores (Neon Postgres / `data/` JSON)**
   - `src/lib/db.ts` — Neon Postgres schema auto-init (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state`), size stats, and auto-prune (including `boarding_sheet:%` retention cleanup)
@@ -185,6 +186,10 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ## Current Session Status (2026-12-16)
 
+- **`By: Memotechs Integration` → `WOW NOW` (`8136`) Auto-Mapping & Conflict Feedback:**
+  - Mapped `By: Memotechs Integration` (and `Memotech` / `WOWNOW` / `WOW NOW` aliases) in `src/constants/bookmebus.ts` (`resolveBookMeBusAgency`) to BookMeBus Agency **`WOW NOW`** (`id: 8136`), automatically generating Description **`WOW NOW <Ticket ID>`** (with foreign phone numbers held via `012786000` and immediately updated to the passenger's international number).
+  - Updated `formatConflictBookerFeedback` in `src/lib/kimseng-bot.ts` so Kimseng Occupied Seat conflicts created by `Memotechs Integration` display **`WOW NOW`** + passenger phone number (with Copy button), and updated unified input hints in `src/components/unified-dashboard.tsx`.
+  - **Neon Postgres (`neondb`) status:** `agencyId`, `agencyName`, `description`, and `conflictDetails` serialize inside the existing `ks_bookmebus_bookings.payload` and `ks_kimseng_bookings.payload` `JSONB` columns, so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
 - **Live Printable Boarding Sheet (`/boarding` — Drawing Removed, Original BMB Fields + Dual Views + A4 Print):**
   - Removed `src/components/boarding-ink-pad.tsx` and all stylus/ink drawing controls, top scratchpad drawing box, and `strokesByCell` storage for clean scrolling and text selection.
   - Added full original BookMeBus Departure List fields (`channelBadge`, `referenceCode`, `relatedSeats`, `secondaryPhone`, `fare`/`amount`, `isRequestPickup`, Phnom Penh formatted `Issued:` timestamps, separate untruncated `Pickup` + `Description` boxes, and `departureListUrl` / **Original BMB ↗**).
