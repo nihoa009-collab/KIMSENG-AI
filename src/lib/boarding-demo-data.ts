@@ -58,6 +58,7 @@ function makeSeat(
             : /agency/i.test(overrides.ticketType ?? "")
               ? "Agency"
               : "Direct"),
+    bmbLegBadge: status === "blank" ? "" : overrides.bmbLegBadge ?? "Direct",
     referenceCode: overrides.referenceCode ?? "",
     isRequestPickup: overrides.isRequestPickup ?? false,
     fare: overrides.fare ?? (status === "blank" ? "" : "12.0"),
@@ -243,6 +244,7 @@ export function createDemoBoardingGrid(): BoardingGridResponse {
     selectedTrip: trip0330,
     vehicleType: "VIP VAN",
     plateNumber: "2AB-8912 (Demo)",
+    driverSummary: "បងម៉ាប់ (070213231)",
     checkInState: "boarding",
     rows: cells.length,
     cols: 4,

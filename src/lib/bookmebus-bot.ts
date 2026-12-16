@@ -2050,6 +2050,7 @@ interface BmbBoardingRawCell extends BmbSeatCell {
   reservation_created_at?: string | null;
   reference_code?: string | null;
   reservation_is_request_pickup?: boolean | number | string | null;
+  is_next_stop_transfer?: boolean | null;
   amount?: number | string | null;
 }
 
@@ -2071,10 +2072,16 @@ function formatBoardingTimestamp(raw: string): string {
         minute: "2-digit",
         hour12: true,
       }).format(parsed);
-      return `${datePart} ${timePart}`;
+      return `${datePart}, ${timePart}`;
     }
   }
   return trimmed;
+}
+
+interface BmbBoardingCrew {
+  name?: string | null;
+  contact_number?: string | null;
+  crew_type?: string | null;
 }
 
 interface BmbBoardingLayoutResponse {
@@ -2089,8 +2096,25 @@ interface BmbBoardingLayoutResponse {
     trip_check_in?: {
       plate_number?: string | null;
       state?: string | null;
+      driver_name?: string | null;
+      driver_phone?: string | null;
+      crews?: BmbBoardingCrew[] | null;
     } | null;
   };
+}
+
+function extractDriverSummary(
+  tripCheckIn: NonNullable<BmbBoardingLayoutResponse["attributes"]>["trip_check_in"]
+): string {
+  if (!tripCheckIn) return "";
+  const crews = Array.isArray(tripCheckIn.crews) ? tripCheckIn.crews : [];
+  const driver =
+    crews.find((c) => /driver/i.test(String(c?.crew_type ?? "")) && (c?.name || c?.contact_number)) ??
+    crews.find((c) => c?.name || c?.contact_number);
+  const name = String(driver?.name ?? tripCheckIn.driver_name ?? "").trim();
+  const phone = String(driver?.contact_number ?? tripCheckIn.driver_phone ?? "").trim();
+  if (name && phone) return `${name} (${phone})`;
+  return name || phone;
 }
 
 function toIsoDateFromBookMeBusDate(bookmebusDate: string): string {
@@ -2222,6 +2246,13 @@ function mapRawCellToBoardingSeat(
           ? "Agency"
           : "Direct";
 
+  const bmbLegBadge =
+    status === "blank"
+      ? ""
+      : cell.is_next_stop_transfer
+        ? "Transfer"
+        : "Direct";
+
   const referenceCode = String(cell.reference_code ?? "").trim();
   const isRequestPickup =
     cell.reservation_is_request_pickup === true ||
@@ -2275,6 +2306,7 @@ function mapRawCellToBoardingSeat(
     reservationNumber,
     reservationBadgeCode,
     channelBadge,
+    bmbLegBadge,
     referenceCode,
     isRequestPickup,
     fare,
@@ -2335,6 +2367,7 @@ export async function fetchBookMeBusBoardingGrid(params: {
     selectedTrip: null,
     vehicleType: "VIP VAN",
     plateNumber: "",
+    driverSummary: "",
     checkInState: "",
     rows: 0,
     cols: 4,
@@ -2510,6 +2543,7 @@ export async function fetchBookMeBusBoardingGrid(params: {
       selectedTrip,
       vehicleType: vehicleType || selectedTrip.vehicleName,
       plateNumber: String(layoutJson.attributes?.trip_check_in?.plate_number ?? "").trim(),
+      driverSummary: extractDriverSummary(layoutJson.attributes?.trip_check_in),
       checkInState: String(layoutJson.attributes?.trip_check_in?.state ?? "").trim(),
       rows: cells.length,
       cols: maxCols,

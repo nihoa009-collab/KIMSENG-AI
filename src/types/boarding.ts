@@ -19,6 +19,7 @@ export interface BoardingSeatData {
   reservationNumber: string;
   reservationBadgeCode: string;
   channelBadge: string;
+  bmbLegBadge: string;
   referenceCode: string;
   isRequestPickup: boolean;
   fare: string;
@@ -56,6 +57,7 @@ export interface BoardingGridResponse {
   selectedTrip: BoardingTripOption | null;
   vehicleType: string;
   plateNumber: string;
+  driverSummary: string;
   checkInState: string;
   rows: number;
   cols: number;
