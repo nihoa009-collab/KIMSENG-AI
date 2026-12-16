@@ -653,6 +653,125 @@ function BmbListIcon() {
   );
 }
 
+function SteeringWheelIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      aria-hidden="true"
+      className="h-7 w-7 shrink-0"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="2.2" />
+      <path strokeLinecap="round" d="M12 3v6.8M4.2 15.5l5.8-2.8M19.8 15.5l-5.8-2.8" />
+    </svg>
+  );
+}
+
+function WalkingCorridorIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      aria-hidden="true"
+      className="h-6 w-6 shrink-0"
+    >
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m0 0-3-3m3 3 3-3M12 4l-3 3m3-3 3 3" />
+    </svg>
+  );
+}
+
+const LG_COL_SPAN_CLASS: Record<number, string> = {
+  1: "lg:col-span-1",
+  2: "lg:col-span-2",
+  3: "lg:col-span-3",
+  4: "lg:col-span-4",
+};
+
+const LG_ROW_SPAN_CLASS: Record<number, string> = {
+  1: "lg:row-span-1",
+  2: "lg:row-span-2",
+  3: "lg:row-span-3",
+  4: "lg:row-span-4",
+  5: "lg:row-span-5",
+  6: "lg:row-span-6",
+  7: "lg:row-span-7",
+  8: "lg:row-span-8",
+};
+
+type ModernEmptySlot =
+  | { kind: "driver"; colSpan: number; rowSpan: 1 }
+  | { kind: "aisle"; colSpan: number; rowSpan: number; isDoorway?: boolean }
+  | { kind: "skip"; colSpan: 1; rowSpan: 1 };
+
+function computeModernEmptySlotMap(
+  cells: Array<Array<BoardingSeatData | null>>
+): Map<string, ModernEmptySlot> {
+  const slots = new Map<string, ModernEmptySlot>();
+  if (cells.length === 0) return slots;
+
+  // Merge adjacent non-seat cells in row 0 starting at (0,0) into one Driver Cabin zone
+  const firstRow = cells[0] ?? [];
+  if (firstRow.length > 0 && !firstRow[0]) {
+    let colSpan = 1;
+    while (colSpan < firstRow.length && !firstRow[colSpan] && colSpan < 4) {
+      colSpan++;
+    }
+    slots.set("0:0", { kind: "driver", colSpan, rowSpan: 1 });
+    for (let c = 1; c < colSpan; c++) {
+      slots.set(`0:${c}`, { kind: "skip", colSpan: 1, rowSpan: 1 });
+    }
+  }
+
+  for (let r = 0; r < cells.length; r++) {
+    const row = cells[r] ?? [];
+    for (let c = 0; c < row.length; c++) {
+      if (row[c] || slots.has(`${r}:${c}`)) continue;
+
+      // Prefer vertical corridor merging so multi-row aisles link into one seamless path
+      let rowSpan = 1;
+      while (
+        r + rowSpan < cells.length &&
+        !cells[r + rowSpan]?.[c] &&
+        !slots.has(`${r + rowSpan}:${c}`) &&
+        rowSpan < 8
+      ) {
+        rowSpan++;
+      }
+
+      if (rowSpan > 1) {
+        slots.set(`${r}:${c}`, { kind: "aisle", colSpan: 1, rowSpan });
+        for (let dr = 1; dr < rowSpan; dr++) {
+          slots.set(`${r + dr}:${c}`, { kind: "skip", colSpan: 1, rowSpan: 1 });
+        }
+        continue;
+      }
+
+      // Otherwise merge horizontal adjacent aisle spaces
+      let colSpan = 1;
+      while (
+        c + colSpan < row.length &&
+        !row[c + colSpan] &&
+        !slots.has(`${r}:${c + colSpan}`) &&
+        colSpan < 4
+      ) {
+        colSpan++;
+      }
+      const isDoorway = c + colSpan === row.length && r > 0 && r < cells.length - 1;
+      slots.set(`${r}:${c}`, { kind: "aisle", colSpan, rowSpan: 1, isDoorway });
+      for (let dc = 1; dc < colSpan; dc++) {
+        slots.set(`${r}:${c + dc}`, { kind: "skip", colSpan: 1, rowSpan: 1 });
+      }
+    }
+  }
+
+  return slots;
+}
+
 interface BoardingSheetSurfaceProps {
   sheetKey: string;
   grid: BoardingGridResponse;
@@ -803,6 +922,7 @@ function BoardingSheetSurface({
     () => [...allSeats].sort((a, b) => compareSeatLabels(a.label, b.label)),
     [allSeats]
   );
+  const modernEmptySlots = useMemo(() => computeModernEmptySlotMap(grid.cells), [grid.cells]);
   const effectivePlate = annotations.plateOverride?.trim() || grid.plateNumber;
   const effectiveDriver = annotations.driverNote?.trim() || grid.driverSummary;
 
@@ -1450,12 +1570,42 @@ function BoardingSheetSurface({
             {grid.cells.map((row, rowIndex) =>
               row.map((seat, colIndex) => {
                 if (!seat) {
+                  const slot = modernEmptySlots.get(`${rowIndex}:${colIndex}`);
+                  if (!slot || slot.kind === "skip") {
+                    return null;
+                  }
+                  if (slot.kind === "driver") {
+                    return (
+                      <div
+                        key={`empty-${rowIndex}-${colIndex}`}
+                        className={cn(
+                          "hidden min-h-[210px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 text-center text-sky-900 lg:flex dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-200",
+                          LG_COL_SPAN_CLASS[slot.colSpan] ?? "lg:col-span-2"
+                        )}
+                      >
+                        <SteeringWheelIcon />
+                        <span className="text-sm font-bold tracking-wide">តៃកុងឡាន</span>
+                        {(effectiveDriver || effectivePlate) && (
+                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-400/10 dark:text-sky-200">
+                            {[effectiveDriver, effectivePlate].filter(Boolean).join(" • ")}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  }
                   return (
                     <div
                       key={`empty-${rowIndex}-${colIndex}`}
-                      className="hidden min-h-[210px] items-center justify-center rounded-xl border border-dashed border-slate-300/80 bg-slate-200/60 text-[11px] font-medium text-slate-400 lg:flex dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-500"
+                      className={cn(
+                        "hidden min-h-[210px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/[0.06] px-3 text-center text-emerald-800 lg:flex dark:border-emerald-400/35 dark:bg-emerald-400/[0.07] dark:text-emerald-300",
+                        LG_COL_SPAN_CLASS[slot.colSpan] ?? "lg:col-span-1",
+                        LG_ROW_SPAN_CLASS[slot.rowSpan] ?? "lg:row-span-1"
+                      )}
                     >
-                      {rowIndex === 0 && colIndex === 0 ? "Driver Side" : "Aisle"}
+                      {slot.rowSpan > 1 && <WalkingCorridorIcon />}
+                      <span className="text-sm font-bold tracking-wide">
+                        {slot.isDoorway ? "ទ្វារ • ផ្លូវដើរ" : "ផ្លូវដើរ"}
+                      </span>
                     </div>
                   );
                 }
