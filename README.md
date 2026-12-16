@@ -5,7 +5,7 @@ KS AI is a Next.js automation dashboard (deployed on Vercel `sin1` with Neon Pos
 Paste any supported booking message into the single **Input Booking Information** box and press **`Enter`** (`Ctrl+Enter` for a new line)—KS AI automatically detects the input format, routes it to the target portal, executes via fast direct REST API calls (`~1–2s` in headless mode) or visible Playwright Chromium, isolates login sessions per staff browser (`ks_device_id` cookie), and displays live transactions and conflict details.
 
 > **Pending / Next Tasks:**
-> - **BookMeBus Departure List / Seat-Grid (Core Implemented):** Live 15-seat **Boarding List** (`/boarding` + header toggle + **BookMeBus Live** row launchers) with virtual stylus notes is live; optional next enhancements include BookMeBus occupied-seat conflict info inside booking cards and 1-click full-van Driver Sheets.
+> - **BookMeBus Departure List / Seat-Grid (Core Implemented):** Live 15-seat **Boarding List** (`/boarding` + header toggle + **BookMeBus Live** row launchers) with full original Departure List details, **2D Grid** & **15-Row Manifest Table** views, synced Driver/Plate/Trip notes, and 1-click **A4 Print** is live; optional next enhancements include BookMeBus occupied-seat conflict info inside booking cards.
 > - **Kimseng Live Table Improvements (Identified):** Increase `fetchLiveTransactions` row limit above `30` individual seat rows (so 14–15 seat van bookings don't push recent 1–2 seat bookings off the list), show `bookingNo` in the success banner, and keep live refresh aligned.
 > - **Khmer `SLY` Booking Support (Deferred):** Pending confirmation of target portal(s), auto-seat selection, and agency/description/note rules.
 
@@ -95,18 +95,18 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
   - Bold **Driver Phone + Khmer Wait Location** box placed **directly above `Thank you!`** (with zero HTML/CSS top margin above the logo and the QR code removed to save thermal paper).
   - **Strict Linked Wait-Location Detection (`extractLinkedWaitLocations` in `chrome-extension/driver-print.js` & `src/lib/driver-print.ts`):** Auto-detects Cambodian/embedded phone numbers into the dedicated phone line and extracts **only** contiguous (space-free) phrases linked directly to **`ចាំ`**, **`ចង់ចាំ`**, or **`ឡើងនៅ`**, ignoring surrounding text separated by spaces before or after (and returning empty when none of those linked markers exist). Embeds the same two-part editable **Khmer Wait Words** suggestion panel directly inside the modal and renders a live `302px` receipt preview.
 
-### 7. Live Tablet Boarding Sheet & Virtual Stylus Notes (`/boarding`, `src/components/boarding-workspace.tsx`)
+### 7. Live Printable Boarding Sheet — 2D Van Grid & 15-Row Manifest (`/boarding`, `src/components/boarding-workspace.tsx`)
 - **Multiple Launch Paths:**
-  - Standalone tablet route at `/boarding` (`src/app/boarding/page.tsx`) supporting query params (`origin`, `destination`, `date`, `time`, `tripId`, `demo=1`).
-  - Embedded **Boarding List** toggle button in the KS AI header (`src/components/unified-dashboard.tsx`).
-  - Direct **Boarding List →** row launcher on **BookMeBus Live** transactions (`src/components/bookmebus-transaction-list.tsx` using `buildBoardingUrlFromLiveRow` in `src/lib/bookmebus-parser.ts`).
-- **Live Seat-Grid Sync & Diff Alerts (`fetchBookMeBusBoardingGrid`, `GET /api/bookmebus/boarding`):**
-  - Fetches live BookMeBus trip options and 2D seat grids (`blank`, `paid`, `on_hold`, `blocked`) with passenger details, phone, pickup info, description, and vehicle/plate metadata.
+  - Standalone route at `/boarding` (`src/app/boarding/page.tsx`) supporting query params (`origin`, `destination`, `date`, `time`, `tripId`, `demo=1`).
+  - Embedded **Boarding List** toggle button in the KS AI header (`src/components/unified-dashboard.tsx`), **Boarding List →** row launcher on **BookMeBus Live** transactions (`src/components/bookmebus-transaction-list.tsx`), **🔊 Announce** 1-click shortcut into **Lobby Voice**, and **Original BMB ↗** link to `/en/admin/reservation_departure_lists`.
+- **Full Original BookMeBus Departure List Fields & Dual Views (`🚐 2D Grid` / `📋 Table (1–15)`):**
+  - Maps accurate `channelBadge` (`Direct` / `Agency` / `Online`), `reservationBadgeCode` (`<PNR>-<K/F>-<M/F>`), `referenceCode`, `relatedSeats`, `passengerName`, primary + `secondaryPhone`, `email`, Phnom Penh formatted `Issued:` timestamp (`Asia/Phnom_Penh`), `ticketType`, `fare`/`amount`, and separate untruncated `Pickup` + `Description` boxes.
   - Polls every **6 seconds** (`LIVE_POLL_INTERVAL_MS = 6000`) and highlights real-time seat changes (`new_booking`, `seat_changed`, `info_updated`) alongside a built-in **Demo Mode** (`src/lib/boarding-demo-data.ts`) with simulated booking, update, and cancellation triggers.
-- **Seat-Anchored Stylus & Touch Ink Pad (`src/components/boarding-ink-pad.tsx`):**
-  - Supports **Blue / Black / Red Pens**, **Green Highlighter**, **Eraser**, and **Scroll** mode, plus a **Stylus Only** vs **Pen & Touch** toggle, per-seat boarding checkmarks (`checkedSeats`), and a **50-step Undo** stack.
+- **Synced Header Inputs, Per-Seat Check-Ins & 1-Click A4 Printing (`🖨 Print A4`):**
+  - Eliminated the virtual stylus/ink drawing canvas (`boarding-ink-pad.tsx` removed) for clean native scrolling and text selection, replacing scratchpad handwriting with synced typed **Vehicle Plate No.**, **Driver Name & Phone**, and **Trip / Cash Remark** inputs alongside per-seat `✓` boarding checkmarks (`checkedSeats`).
+  - **`🖨 Print A4`** (`buildBoardingPrintHtml` + hidden iframe print) prints a single clean A4 portrait sheet matching the active **`🚐 2D Grid`** or **`📋 Table (1–15)`** view with summary counts, plate/driver/trip header box, and signature line.
 - **Persistence & Auto-Prune (`GET`/`PUT /api/bookmebus/boarding/notes`, `src/lib/boarding-store.ts`, `src/lib/db.ts`):**
-  - Persists strokes and checked seats in Neon Postgres `ks_app_state` under `boarding_sheet:<sheetKey>` (with local `data/boarding-sheets.json` fallback when running without Postgres) and automatically prunes expired `boarding_sheet:%` rows in `pruneDatabaseHistory`.
+  - Persists `checkedSeats`, `plateOverride`, `driverNote`, and `cashOrTripNote` in Neon Postgres `ks_app_state` under `boarding_sheet:<sheetKey>` (with local `data/boarding-sheets.json` fallback when running without Postgres) and automatically prunes expired `boarding_sheet:%` rows in `pruneDatabaseHistory`.
 
 ### 8. Bilingual Lobby Boarding Voice Announcer — Khmer + English (`🔊 Lobby Voice`, `src/components/voice-announce-workspace.tsx`)
 - **Launch Paths:** Top header **`🔊 Lobby Voice`** category pill (`src/components/unified-dashboard.tsx`) and **`🔊 Announce`** 1-click trip launcher inside the **Live Passenger Boarding Sheet** (`src/components/boarding-workspace.tsx`).
@@ -134,25 +134,25 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - **Constants & Types**
   - `src/constants/routes.ts`, `src/types/booking.ts` — Kimseng locations (`from`/`to` IDs) and queue/conflict types
   - `src/constants/bookmebus.ts`, `src/types/bookmebus.ts` — BookMeBus locations, agency IDs (`SUNWAY` `8134`, `SIMA` `7599`, `WEB KS` `8135`), and queue types
-  - `src/types/boarding.ts` — Boarding seat-grid, ink stroke, and diff-alert types
+  - `src/types/boarding.ts` — Boarding seat-grid, check-in/header metadata, and diff-alert types
 - **Persistence Stores (Neon Postgres / `data/` JSON)**
   - `src/lib/db.ts` — Neon Postgres schema auto-init (`ks_kimseng_bookings`, `ks_bookmebus_bookings`, `ks_app_state`), size stats, and auto-prune (including `boarding_sheet:%` retention cleanup)
   - `src/lib/store.ts` — Kimseng queue & live transaction clear state
   - `src/lib/bookmebus-store.ts` — BookMeBus queue & live reservation clear state
-  - `src/lib/boarding-store.ts` — Boarding sheet stylus annotations & checked seats (`ks_app_state` / `data/boarding-sheets.json`)
+  - `src/lib/boarding-store.ts` — Boarding sheet check-ins & printable header notes (`ks_app_state` / `data/boarding-sheets.json`)
   - `src/lib/voice-engine-config.ts` — Team-shared Neural TTS engine config & masked status (`ks_app_state` / `data/voice-engine-config.json`)
   - `src/lib/boarding-demo-data.ts` — Demo boarding grid and live change simulators
 - **API Routes**
   - `/api/bookings`, `/api/bookings/[id]`, `/api/bookings/[id]/execute`, `/api/auth/kimseng`, `/api/transactions`
   - `/api/bookmebus/bookings`, `/api/bookmebus/bookings/[id]`, `/api/bookmebus/bookings/[id]/execute`, `/api/bookmebus/auth`, `/api/bookmebus/transactions`, `/api/bookmebus/reservations/[id]/print`
-  - `/api/bookmebus/boarding` (`GET` live seat grid + notes), `/api/bookmebus/boarding/notes` (`GET`/`PUT` stylus annotations & boarding checkmarks)
+  - `/api/bookmebus/boarding` (`GET` live seat grid + notes), `/api/bookmebus/boarding/notes` (`GET`/`PUT` boarding checkmarks & printable driver/plate/trip notes)
   - `/api/voice-announce/tts` (`POST` Gemini/Azure/AI Gateway/Standard Neural synthesis + `@vercel/functions` custom metrics), `/api/voice-announce/config` (`GET`/`PUT` team Neural Voice config)
   - `/api/extension/download` (`?format=json` for direct folder save, default `?format=zip` archive), `/api/db/maintenance`
 - **UI Components & Chrome Extension**
   - `src/app/page.tsx` & `src/components/portal-shell.tsx` — Entry shell & Suspense data loader
-  - `src/app/boarding/page.tsx` — Standalone Live Tablet Boarding Sheet route (`/boarding`)
+  - `src/app/boarding/page.tsx` — Standalone Live Printable Boarding Sheet route (`/boarding`)
   - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, header auth pills, **Boarding List** & **🔊 Lobby Voice** view toggles, merged queue, and live tabs
-  - `src/components/boarding-workspace.tsx` & `src/components/boarding-ink-pad.tsx` — Live 15-seat boarding workspace (with **🔊 Announce** shortcut), 6s diff polling, and seat-anchored virtual stylus ink pad
+  - `src/components/boarding-workspace.tsx` — Live 15-seat boarding workspace (`2D Grid` & `Table (1–15)` views, **🖨 Print A4**, **🔊 Announce** shortcut, and 6s diff polling)
   - `src/components/voice-announce-workspace.tsx` — Bilingual Khmer + English Lobby PA voice announcer console, Web Audio airport chime, BookMeBus trip quick-fill, and live script editors
   - `src/components/booking-card.tsx` & `src/components/bookmebus-card.tsx` — Queue item cards, inline editors, and Occupied Seat Info panel
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
@@ -183,15 +183,16 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ---
 
-## Current Session Status (2026-12-13)
+## Current Session Status (2026-12-16)
 
+- **Live Printable Boarding Sheet (`/boarding` — Drawing Removed, Original BMB Fields + Dual Views + A4 Print):**
+  - Removed `src/components/boarding-ink-pad.tsx` and all stylus/ink drawing controls, top scratchpad drawing box, and `strokesByCell` storage for clean scrolling and text selection.
+  - Added full original BookMeBus Departure List fields (`channelBadge`, `referenceCode`, `relatedSeats`, `secondaryPhone`, `fare`/`amount`, `isRequestPickup`, Phnom Penh formatted `Issued:` timestamps, separate untruncated `Pickup` + `Description` boxes, and `departureListUrl` / **Original BMB ↗**).
+  - Added **`🚐 2D Grid`** + **`📋 Table (1–15)`** view switcher, synced typed **Vehicle Plate No. / Driver Name & Phone / Trip Remark** inputs, and 1-click **`🖨 Print A4`** portrait printing (`buildBoardingPrintHtml` + hidden iframe print).
+  - **Neon Postgres (`neondb`) status:** `checkedSeats`, `plateOverride`, `driverNote`, and `cashOrTripNote` persist inside the existing `ks_app_state.value` `JSONB` column under `boarding_sheet:<sheetKey>` (legacy `strokesByCell` keys in existing JSONB rows are safely ignored and stripped on next save) with automatic retention pruning in `src/lib/db.ts` (`WHERE key LIKE 'boarding_sheet:%'`), so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
 - **Bilingual Lobby Boarding Voice Announcer (`🔊 Lobby Voice`):**
   - Added the **`🔊 Lobby Voice`** header category pill (`src/components/unified-dashboard.tsx`), **`🔊 Announce`** trip launcher in `BoardingWorkspace`, synchronous click-gesture audio unlock (`unlockAudioOnUserGesture`), `OfflineAudioContext` sample-accurate PA Master WAV renderer (`renderMasteredAnnouncementWav` with `-0.9 dBFS` peak normalization, `165%` / `220%` PA Boost, EQ + compressor + limiter + `Math.tanh` soft-clipping), always-mounted `<audio controls>` **Mastered Audio Player** + `⬇ Download Mastered WAV` + `📋 Copy URL for Edge / Chrome` helper (`src/components/voice-announce-workspace.tsx`), phonetic plate/time script builder (`src/lib/voice-announce.ts`), multi-engine Neural TTS synthesis (`POST /api/voice-announce/tts` supporting **Gemini 2.5 Flash TTS**, **Azure `SreymomNeural`/`PisethNeural`**, **Vercel AI Gateway**, **Edge Browser Natural Neural**, and **PA-Boosted Standard** + `@vercel/functions` custom metrics), and team-shared configuration (`GET`/`PUT /api/voice-announce/config`).
   - **Neon Postgres (`neondb`) status:** Team-shared Neural Voice engine keys/preferences persist in the existing `ks_app_state` table under `voice_announce_engine_config_v1` (while UI preferences, recent plate chips, and `OfflineAudioContext` WAV rendering run client-side), so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
-- **Live Tablet Boarding Sheet (`/boarding` + Embedded Header Toggle + Row Launchers):**
-  - Added full live 15-seat BookMeBus passenger boarding sheet (`src/app/boarding/page.tsx`, `src/components/boarding-workspace.tsx`, `src/components/boarding-ink-pad.tsx`, `src/lib/bookmebus-bot.ts`, `/api/bookmebus/boarding`, `/api/bookmebus/boarding/notes`) accessible from `/boarding`, the header **Boarding List** button, or **Boarding List →** on any **BookMeBus Live** row.
-  - Supports 6-second live polling with seat diff alerts (`new_booking`, `seat_changed`, `info_updated`), Demo Mode simulation, seat-anchored stylus/touch drawing (pens, highlighter, eraser, scroll, stylus-only toggle, 50-step Undo), and per-seat boarding checkmarks.
-  - **Neon Postgres (`neondb`) status:** Verified live against `neondb` — boarding annotations persist in the existing `ks_app_state` table (`boarding_sheet:<sheetKey>`) with automatic retention pruning added in `src/lib/db.ts` (`WHERE key LIKE 'boarding_sheet:%'`), so **no Neon Postgres schema migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
 - **Chrome Web Store Publication & `v1.2.12` Packaging:**
   - Extension (`KS Express — 80mm Driver Ticket Print`) is approved and live as **`Published - unlisted`** on the Chrome Web Store (`cobpaekkkfdokaggndeikifccdljphhn`); `npm run build:cws` builds `chrome-store-assets/KS-Driver-Print-Extension-v1.2.12-cws.zip` ready for store update.
   - User custom suggestion words and quick tags are stored client-side in BookMeBus `localStorage`, so updating/installing the CWS extension preserves customizations (teammates switching from **Load unpacked** just remove the old unpacked copy first).

@@ -45,8 +45,10 @@ export async function PUT(request: NextRequest) {
 
   try {
     const annotations = await saveBoardingSheetAnnotations(sheetKey, {
-      strokesByCell: body?.strokesByCell,
       checkedSeats: body?.checkedSeats,
+      driverNote: body?.driverNote,
+      plateOverride: body?.plateOverride,
+      cashOrTripNote: body?.cashOrTripNote,
     });
     return NextResponse.json(
       { ok: true, annotations },

@@ -2048,6 +2048,33 @@ interface BmbBoardingRawCell extends BmbSeatCell {
   reservation_description?: string | null;
   reservation_journey_code?: string | null;
   reservation_created_at?: string | null;
+  reference_code?: string | null;
+  reservation_is_request_pickup?: boolean | number | string | null;
+  amount?: number | string | null;
+}
+
+function formatBoardingTimestamp(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      const datePart = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Phnom_Penh",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).format(parsed);
+      const timePart = new Intl.DateTimeFormat("en-US", {
+        timeZone: "Asia/Phnom_Penh",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      }).format(parsed);
+      return `${datePart} ${timePart}`;
+    }
+  }
+  return trimmed;
 }
 
 interface BmbBoardingLayoutResponse {
@@ -2186,6 +2213,25 @@ function mapRawCellToBoardingSeat(
       ? `${ticketTypeRaw} (${agencyNameRaw})`
       : ticketTypeRaw || agencyNameRaw;
 
+  const channelBadge =
+    status === "blank"
+      ? ""
+      : /online/i.test(ticketTypeRaw)
+        ? "Online"
+        : Boolean(agencyNameRaw) || /agency|api/i.test(ticketTypeRaw)
+          ? "Agency"
+          : "Direct";
+
+  const referenceCode = String(cell.reference_code ?? "").trim();
+  const isRequestPickup =
+    cell.reservation_is_request_pickup === true ||
+    cell.reservation_is_request_pickup === 1 ||
+    cell.reservation_is_request_pickup === "1" ||
+    cell.reservation_is_request_pickup === "true";
+  const fare = cell.fare != null && String(cell.fare).trim() !== "" ? String(cell.fare).trim() : "";
+  const amount =
+    cell.amount != null && String(cell.amount).trim() !== "" ? String(cell.amount).trim() : "";
+
   const token = String(cell.reservation_token ?? "").trim();
   const reservationUrl = token
     ? `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(token)}?cur_code=usd`
@@ -2200,7 +2246,7 @@ function mapRawCellToBoardingSeat(
   const secondaryPhone = String(cell.secondary_contact_phone ?? "").trim();
   const email = String(cell.contact_email ?? "").trim();
   const issuer = String(cell.reservation_issuer ?? "").trim();
-  const createdAt = String(cell.reservation_created_at ?? "").trim();
+  const createdAt = formatBoardingTimestamp(String(cell.reservation_created_at ?? ""));
   const description = String(cell.reservation_description ?? "").trim();
   const pickupAddress = String(cell.reservation_pickup_address ?? "").trim();
   const pickupNote = String(cell.reservation_pickup_note ?? "").trim();
@@ -2228,6 +2274,11 @@ function mapRawCellToBoardingSeat(
     rawStatus,
     reservationNumber,
     reservationBadgeCode,
+    channelBadge,
+    referenceCode,
+    isRequestPickup,
+    fare,
+    amount,
     reservationUrl,
     passengerName,
     gender: genRaw,
@@ -2289,6 +2340,7 @@ export async function fetchBookMeBusBoardingGrid(params: {
     cols: 4,
     cells: [],
     sellTicketsUrl,
+    departureListUrl: sellTicketsUrl,
     fetchedAt,
   });
 
@@ -2443,6 +2495,8 @@ export async function fetchBookMeBusBoardingGrid(params: {
       });
     });
 
+    const departureListUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservation_departure_lists?trip_id=${selectedTrip.tripId}&from_stop_id=${selectedTrip.fromStopId}&to_stop_id=${selectedTrip.toStopId}&on_date=${isoDate}&cur_code=usd`;
+
     return {
       ok: true,
       authenticated: true,
@@ -2461,6 +2515,7 @@ export async function fetchBookMeBusBoardingGrid(params: {
       cols: maxCols,
       cells,
       sellTicketsUrl,
+      departureListUrl,
       fetchedAt,
     };
   } catch (error) {

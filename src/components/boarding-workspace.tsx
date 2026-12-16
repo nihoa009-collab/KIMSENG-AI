@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BoardingInkPad } from "@/components/boarding-ink-pad";
 import {
   BOOKMEBUS_BASE_URL,
   BOOKMEBUS_LOCATIONS,
@@ -20,9 +19,6 @@ import type {
   BoardingGridResponse,
   BoardingSeatData,
   BoardingSheetAnnotations,
-  InkInputMode,
-  InkStroke,
-  InkTool,
   SeatDiffAlert,
 } from "@/types/boarding";
 import type { BookMeBusAuthStatus } from "@/types/bookmebus";
@@ -48,10 +44,6 @@ interface BoardingWorkspaceProps {
   }) => void;
 }
 
-type HistoryAction =
-  | { kind: "add"; cellKey: string; stroke: InkStroke }
-  | { kind: "erase"; cellKey: string; stroke: InkStroke };
-
 const LIVE_POLL_INTERVAL_MS = 6000;
 const LOCAL_STORAGE_PREFIX = "ks_boarding_sheet_v1:";
 
@@ -65,8 +57,14 @@ function readLocalAnnotations(sheetKey: string): BoardingSheetAnnotations | null
     return {
       sheetKey,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
-      strokesByCell: parsed.strokesByCell ?? {},
       checkedSeats: parsed.checkedSeats ?? {},
+      ...(typeof parsed.driverNote === "string" && parsed.driverNote ? { driverNote: parsed.driverNote } : {}),
+      ...(typeof parsed.plateOverride === "string" && parsed.plateOverride
+        ? { plateOverride: parsed.plateOverride }
+        : {}),
+      ...(typeof parsed.cashOrTripNote === "string" && parsed.cashOrTripNote
+        ? { cashOrTripNote: parsed.cashOrTripNote }
+        : {}),
     };
   } catch {
     return null;
@@ -97,9 +95,427 @@ function mergeAnnotationsByRecency(
   return {
     sheetKey,
     updatedAt: "",
-    strokesByCell: {},
     checkedSeats: {},
   };
+}
+
+type BoardingViewMode = "grid" | "table";
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function compareSeatLabels(a: string, b: string): number {
+  const numA = Number(a.replace(/\D+/g, ""));
+  const numB = Number(b.replace(/\D+/g, ""));
+  if (Number.isFinite(numA) && Number.isFinite(numB) && numA !== numB) {
+    return numA - numB;
+  }
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
+function buildBoardingPrintHtml(params: {
+  grid: BoardingGridResponse;
+  annotations: BoardingSheetAnnotations;
+  viewMode: BoardingViewMode;
+}): string {
+  const { grid, annotations, viewMode } = params;
+  const allSeats = grid.cells.flat().filter((c): c is BoardingSeatData => c !== null);
+  const bookedSeats = allSeats.filter((s) => s.status !== "blank");
+  const paidCount = bookedSeats.filter((s) => s.status === "paid").length;
+  const holdCount = bookedSeats.filter((s) => s.status === "on_hold").length;
+  const boardedCount = bookedSeats.filter((s) => Boolean(annotations.checkedSeats[s.label])).length;
+  const blankCount = allSeats.length - bookedSeats.length;
+
+  const effectivePlate = annotations.plateOverride?.trim() || grid.plateNumber || "—";
+  const driverText = annotations.driverNote?.trim() || "—";
+  const tripRemark = annotations.cashOrTripNote?.trim() || "";
+  const printedAt = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Phnom_Penh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(new Date());
+
+  const renderSeatMeta = (seat: BoardingSeatData) => {
+    const phones = [seat.phone, seat.secondaryPhone].filter(Boolean).join(" / ");
+    const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
+    const issuedText = [seat.issuer, seat.createdAt].filter(Boolean).join(" • ");
+    const fareText = seat.amount ? `$${seat.amount}` : seat.fare ? `$${seat.fare}` : "";
+    const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+
+    return { phones, pickupText, issuedText, fareText, isChecked };
+  };
+
+  let bodyMarkup = "";
+
+  if (viewMode === "table") {
+    const sortedSeats = [...allSeats].sort((a, b) => compareSeatLabels(a.label, b.label));
+    const rowsHtml = sortedSeats
+      .map((seat) => {
+        if (seat.status === "blank") {
+          return `
+            <tr class="blank-row">
+              <td class="c-seat"><span class="seat-num">${escapeHtml(seat.label)}</span></td>
+              <td colspan="4" class="muted">BLANK (Available seat)</td>
+              <td class="c-status">—</td>
+              <td class="c-check">[ ]</td>
+            </tr>
+          `;
+        }
+        const { phones, pickupText, issuedText, fareText, isChecked } = renderSeatMeta(seat);
+        const badges = [
+          seat.channelBadge ? `[${escapeHtml(seat.channelBadge)}]` : "",
+          seat.reservationBadgeCode ? escapeHtml(seat.reservationBadgeCode) : "",
+          seat.referenceCode ? `Ref: ${escapeHtml(seat.referenceCode)}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        return `
+          <tr>
+            <td class="c-seat"><span class="seat-num">${escapeHtml(seat.label)}</span></td>
+            <td class="c-res">
+              <div class="bold">${badges || "—"}</div>
+              ${seat.relatedSeats ? `<div class="sub">Seats: ${escapeHtml(seat.relatedSeats)}</div>` : ""}
+            </td>
+            <td class="c-pax">
+              <div class="bold">${escapeHtml(seat.passengerName || "Passenger")}</div>
+              ${phones ? `<div class="mono">${escapeHtml(phones)}</div>` : ""}
+              ${seat.email ? `<div class="sub">${escapeHtml(seat.email)}</div>` : ""}
+            </td>
+            <td class="c-meta">
+              ${seat.ticketType ? `<div>${escapeHtml(seat.ticketType)}${fareText ? ` (${escapeHtml(fareText)})` : ""}</div>` : ""}
+              ${issuedText ? `<div class="sub">${escapeHtml(issuedText)}</div>` : ""}
+            </td>
+            <td class="c-note">
+              ${pickupText || seat.isRequestPickup ? `<div class="pickup">Pickup: ${escapeHtml(pickupText || "Requested")}</div>` : ""}
+              ${seat.description ? `<div class="desc">${escapeHtml(seat.description)}</div>` : ""}
+            </td>
+            <td class="c-status">
+              <span class="status-pill ${seat.status === "on_hold" ? "hold" : "paid"}">${escapeHtml(
+                (seat.reservationStatusText || seat.status).toUpperCase()
+              )}</span>
+            </td>
+            <td class="c-check">${isChecked ? "[✓]" : "[ ]"}</td>
+          </tr>
+        `;
+      })
+      .join("");
+
+    bodyMarkup = `
+      <table class="manifest-table">
+        <thead>
+          <tr>
+            <th style="width:36px;">Seat</th>
+            <th style="width:125px;">Ticket / Code</th>
+            <th style="width:140px;">Passenger / Phone</th>
+            <th style="width:125px;">Type / Issued</th>
+            <th>Pickup &amp; Description</th>
+            <th style="width:62px;">Status</th>
+            <th style="width:40px;">Board</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+  } else {
+    const cellsHtml = grid.cells
+      .map((row, rowIndex) =>
+        row
+          .map((seat, colIndex) => {
+            if (!seat) {
+              const label = rowIndex === 0 && colIndex === 0 ? "Driver Side" : "Aisle";
+              return `<div class="grid-empty">${label}</div>`;
+            }
+            if (seat.status === "blank") {
+              return `
+                <div class="seat-card blank">
+                  <div class="seat-top">
+                    <span class="seat-num">${escapeHtml(seat.label)}</span>
+                    <span class="check-box">[ ]</span>
+                  </div>
+                  <div class="blank-body">BLANK</div>
+                </div>
+              `;
+            }
+
+            const { phones, pickupText, issuedText, fareText, isChecked } = renderSeatMeta(seat);
+            return `
+              <div class="seat-card ${isChecked ? "checked" : ""}">
+                <div class="seat-top">
+                  <div class="seat-id">
+                    <span class="seat-num">${escapeHtml(seat.label)}</span>
+                    ${seat.channelBadge ? `<span class="chan">${escapeHtml(seat.channelBadge)}</span>` : ""}
+                    ${seat.reservationBadgeCode ? `<span class="res-code">${escapeHtml(seat.reservationBadgeCode)}</span>` : ""}
+                  </div>
+                  <span class="check-box">${isChecked ? "[✓]" : "[ ]"}</span>
+                </div>
+                <div class="pax-row">
+                  <span class="bold">${escapeHtml(seat.passengerName || "Passenger")}</span>
+                  ${phones ? `<span class="mono">${escapeHtml(phones)}</span>` : ""}
+                </div>
+                ${seat.referenceCode || seat.relatedSeats ? `<div class="sub">${[seat.relatedSeats ? `Seats: ${seat.relatedSeats}` : "", seat.referenceCode ? `Ref: ${seat.referenceCode}` : ""].filter(Boolean).map(escapeHtml).join(" • ")}</div>` : ""}
+                ${seat.email ? `<div class="sub">${escapeHtml(seat.email)}</div>` : ""}
+                ${issuedText ? `<div class="sub">Issued: ${escapeHtml(issuedText)}</div>` : ""}
+                ${seat.ticketType ? `<div class="sub">Type: ${escapeHtml(seat.ticketType)}${fareText ? ` (${escapeHtml(fareText)})` : ""}</div>` : ""}
+                ${pickupText || seat.isRequestPickup ? `<div class="pickup">📍 ${escapeHtml(pickupText || "Pickup requested")}</div>` : ""}
+                ${seat.description ? `<div class="desc">${escapeHtml(seat.description)}</div>` : ""}
+                <div class="seat-foot">
+                  <span>${escapeHtml(seat.direction || `${grid.originName} - ${grid.destinationName}`)}</span>
+                  <span class="status-pill ${seat.status === "on_hold" ? "hold" : "paid"}">${escapeHtml(
+                    (seat.reservationStatusText || seat.status).toUpperCase()
+                  )}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join("")
+      )
+      .join("");
+
+    bodyMarkup = `<div class="seat-grid">${cellsHtml}</div>`;
+  }
+
+  return `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Departure List - ${escapeHtml(grid.originName)} to ${escapeHtml(grid.destinationName)} (${escapeHtml(
+    grid.selectedTrip?.departureTime || ""
+  )})</title>
+  <style>
+    @page { size: A4 portrait; margin: 6mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #fff;
+      color: #111827;
+      font-family: 'Khmer', 'Noto Sans Khmer', 'Khmer OS Battambang', Arial, sans-serif;
+      font-size: 10px;
+      line-height: 1.3;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .doc-head {
+      border: 1.5px solid #111827;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+    }
+    .doc-title-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 4px;
+      margin-bottom: 4px;
+    }
+    .brand { font-size: 13px; font-weight: 800; letter-spacing: 0.3px; }
+    .printed-at { font-size: 9px; color: #475569; }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 4px 10px;
+      font-size: 10px;
+    }
+    .meta-label { color: #475569; font-weight: 600; }
+    .meta-val { font-weight: 700; color: #0f172a; }
+    .tally-row {
+      margin-top: 4px;
+      padding-top: 4px;
+      border-top: 1px dashed #cbd5e1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 9.5px;
+      font-weight: 700;
+    }
+    .seat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .grid-empty {
+      border: 1px dashed #cbd5e1;
+      background: #f8fafc;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 76px;
+      font-size: 9px;
+      font-weight: 600;
+    }
+    .seat-card {
+      border: 1px solid #475569;
+      padding: 4px 5px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-height: 92px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .seat-card.checked { background: #f0fdf4; border-color: #15803d; }
+    .seat-card.blank { border-style: dashed; border-color: #94a3b8; background: #f8fafc; }
+    .blank-body {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 700;
+      color: #94a3b8;
+      letter-spacing: 1px;
+    }
+    .seat-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 2px;
+      gap: 3px;
+    }
+    .seat-id { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+    .seat-num {
+      display: inline-block;
+      background: #1d4ed8;
+      color: #fff;
+      font-weight: 800;
+      font-size: 9.5px;
+      padding: 0 4px;
+      border-radius: 2px;
+    }
+    .chan {
+      font-size: 8px;
+      font-weight: 700;
+      border: 1px solid #94a3b8;
+      padding: 0 3px;
+      border-radius: 2px;
+    }
+    .res-code { font-family: monospace; font-weight: 700; font-size: 9px; }
+    .check-box { font-family: monospace; font-weight: 800; font-size: 10px; }
+    .pax-row { display: flex; justify-content: space-between; gap: 4px; font-size: 9.5px; }
+    .bold { font-weight: 700; }
+    .mono { font-family: monospace; font-weight: 700; }
+    .sub { font-size: 8.2px; color: #475569; word-break: break-word; }
+    .pickup {
+      font-size: 8.8px;
+      font-weight: 700;
+      background: #eff6ff;
+      border-left: 2px solid #2563eb;
+      padding: 1px 3px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .desc {
+      font-size: 9px;
+      font-weight: 700;
+      background: #fefce8;
+      border-left: 2px solid #ca8a04;
+      padding: 2px 3px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .seat-foot {
+      margin-top: auto;
+      padding-top: 2px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 8px;
+      color: #475569;
+    }
+    .status-pill { font-weight: 800; font-size: 8px; padding: 0 3px; border-radius: 2px; }
+    .status-pill.paid { background: #dcfce7; color: #166534; }
+    .status-pill.hold { background: #fef3c7; color: #92400e; }
+    .manifest-table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
+    .manifest-table th, .manifest-table td {
+      border: 1px solid #475569;
+      padding: 3px 4px;
+      vertical-align: top;
+      text-align: left;
+    }
+    .manifest-table th { background: #f1f5f9; font-weight: 800; font-size: 9px; }
+    .manifest-table tr { page-break-inside: avoid; break-inside: avoid; }
+    .blank-row td { background: #f8fafc; color: #64748b; }
+    .c-seat, .c-status, .c-check { text-align: center !important; }
+    .c-check { font-family: monospace; font-weight: 800; }
+    .muted { color: #64748b; font-style: italic; }
+  </style>
+</head>
+<body>
+  <div class="doc-head">
+    <div class="doc-title-row">
+      <div class="brand">KIMSENG EXPRESS — DEPARTURE LIST (${viewMode === "table" ? "MANIFEST" : "SEAT GRID"})</div>
+      <div class="printed-at">Printed: ${escapeHtml(printedAt)}</div>
+    </div>
+    <div class="meta-grid">
+      <div><span class="meta-label">Route:</span> <span class="meta-val">${escapeHtml(grid.originName)} → ${escapeHtml(
+        grid.destinationName
+      )}</span></div>
+      <div><span class="meta-label">Departure:</span> <span class="meta-val">${escapeHtml(
+        grid.bookmebusDate
+      )} • ${escapeHtml(grid.selectedTrip?.departureTime || "—")}</span></div>
+      <div><span class="meta-label">Vehicle / Plate:</span> <span class="meta-val">${escapeHtml(
+        grid.vehicleType || "VIP VAN"
+      )} • ${escapeHtml(effectivePlate)}</span></div>
+      <div><span class="meta-label">Driver:</span> <span class="meta-val">${escapeHtml(driverText)}</span></div>
+    </div>
+    <div class="tally-row">
+      <span>Booked: ${bookedSeats.length}/${allSeats.length}</span>
+      <span>Paid: ${paidCount}</span>
+      <span>On Hold: ${holdCount}</span>
+      <span>Boarded ✓: ${boardedCount}/${bookedSeats.length}</span>
+      <span>Blank: ${blankCount}</span>
+      ${tripRemark ? `<span>Remark: ${escapeHtml(tripRemark)}</span>` : ""}
+    </div>
+  </div>
+  ${bodyMarkup}
+</body>
+</html>`;
+}
+
+function printHtmlViaHiddenFrame(html: string): void {
+  const frame = document.createElement("iframe");
+  frame.style.position = "fixed";
+  frame.style.right = "0";
+  frame.style.bottom = "0";
+  frame.style.width = "0";
+  frame.style.height = "0";
+  frame.style.border = "0";
+  frame.setAttribute("aria-hidden", "true");
+  document.body.appendChild(frame);
+
+  const doc = frame.contentDocument ?? frame.contentWindow?.document;
+  if (!doc || !frame.contentWindow) {
+    frame.remove();
+    return;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  const triggerPrint = () => {
+    try {
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+    } finally {
+      window.setTimeout(() => frame.remove(), 1500);
+    }
+  };
+
+  window.setTimeout(triggerPrint, 180);
 }
 
 function flattenSeatsMap(grid: BoardingGridResponse): Map<string, BoardingSeatData> {
@@ -117,9 +533,7 @@ function flattenSeatsMap(grid: BoardingGridResponse): Map<string, BoardingSeatDa
 function computeGridDiffAlerts(
   prevGrid: BoardingGridResponse | null,
   nextGrid: BoardingGridResponse,
-  prevAlerts: Record<string, SeatDiffAlert>,
-  strokesByCell: Record<string, InkStroke[]>,
-  checkedSeats: Record<string, boolean>
+  prevAlerts: Record<string, SeatDiffAlert>
 ): { alerts: Record<string, SeatDiffAlert>; toast: string | null } {
   if (!prevGrid || prevGrid.selectedTrip?.tripId !== nextGrid.selectedTrip?.tripId) {
     return { alerts: {}, toast: null };
@@ -144,9 +558,6 @@ function computeGridDiffAlerts(
 
       const wasBlank = prevSeat.status === "blank";
       const isBlank = nextSeat.status === "blank";
-      const hasInkOrCheck =
-        (strokesByCell[`seat:${nextSeat.label}`]?.length ?? 0) > 0 ||
-        Boolean(checkedSeats[nextSeat.label]);
 
       if (wasBlank && !isBlank) {
         newSeats.push(nextSeat.label);
@@ -173,9 +584,7 @@ function computeGridDiffAlerts(
           seatLabel: nextSeat.label,
           kind: "seat_changed",
           label: isBlank ? "⚠ CANCELLED / BLANK" : "⚠ SEAT CHANGED",
-          detail: hasInkOrCheck
-            ? `Was: ${prevWho} (Pen notes kept)`
-            : `Was: ${prevWho}`,
+          detail: `Was: ${prevWho}`,
           fingerprint: nextSeat.fingerprint,
         };
       } else {
@@ -193,10 +602,10 @@ function computeGridDiffAlerts(
 
   const toastParts: string[] = [];
   if (newSeats.length > 0) {
-    toastParts.push(`New booking on Seat ${newSeats.join(", ")} (pen notes preserved)`);
+    toastParts.push(`New booking on Seat ${newSeats.join(", ")}`);
   }
   if (changedSeats.length > 0) {
-    toastParts.push(`Seat ${changedSeats.join(", ")} changed/cancelled (pen notes preserved)`);
+    toastParts.push(`Seat ${changedSeats.join(", ")} changed/cancelled`);
   }
   if (updatedSeats.length > 0) {
     toastParts.push(`Updated info on Seat ${updatedSeats.join(", ")}`);
@@ -243,6 +652,7 @@ function createEmptyLivePlaceholderGrid(
     cols: 4,
     cells: [],
     sellTicketsUrl: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?${params.toString()}`,
+    departureListUrl: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?${params.toString()}`,
     fetchedAt: "",
   };
 }
@@ -250,49 +660,40 @@ function createEmptyLivePlaceholderGrid(
 interface BoardingSheetSurfaceProps {
   sheetKey: string;
   grid: BoardingGridResponse;
+  viewMode: BoardingViewMode;
   serverAnnotations: BoardingSheetAnnotations | null;
-  activeTool: InkTool;
-  inputMode: InkInputMode;
   alerts: Record<string, SeatDiffAlert>;
   onDismissAlert: (seatLabel: string) => void;
   onSyncStatusChange: (status: "saved" | "saving" | "offline") => void;
-  isDrawingRef: React.MutableRefObject<boolean>;
   hasPendingSaveRef: React.MutableRefObject<boolean>;
   localUpdatedAtRef: React.MutableRefObject<string>;
-  strokesRef: React.MutableRefObject<Record<string, InkStroke[]>>;
-  checkedRef: React.MutableRefObject<Record<string, boolean>>;
+  annotationsRef: React.MutableRefObject<BoardingSheetAnnotations>;
   remoteAnnotationsSignal: BoardingSheetAnnotations | null;
 }
 
 function BoardingSheetSurface({
   sheetKey,
   grid,
+  viewMode,
   serverAnnotations,
-  activeTool,
-  inputMode,
   alerts,
   onDismissAlert,
   onSyncStatusChange,
-  isDrawingRef,
   hasPendingSaveRef,
   localUpdatedAtRef,
-  strokesRef,
-  checkedRef,
+  annotationsRef,
   remoteAnnotationsSignal,
 }: BoardingSheetSurfaceProps) {
   const [annotations, setAnnotations] = useState<BoardingSheetAnnotations>(() => {
     const local = readLocalAnnotations(sheetKey);
     return mergeAnnotationsByRecency(sheetKey, serverAnnotations, local);
   });
-  const [undoStack, setUndoStack] = useState<HistoryAction[]>([]);
-  const [confirmClearAll, setConfirmClearAll] = useState(false);
   const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     localUpdatedAtRef.current = annotations.updatedAt;
-    strokesRef.current = annotations.strokesByCell;
-    checkedRef.current = annotations.checkedSeats;
-  }, [annotations, checkedRef, localUpdatedAtRef, strokesRef]);
+    annotationsRef.current = annotations;
+  }, [annotations, annotationsRef, localUpdatedAtRef]);
 
   useEffect(() => {
     return () => {
@@ -335,14 +736,13 @@ function BoardingSheetSurface({
     [hasPendingSaveRef, onSyncStatusChange]
   );
 
-  // Merge newer remote annotations (e.g., gate <-> counter sync) when user is not actively drawing
+  // Merge newer remote check-ins (e.g., gate <-> counter sync)
   useEffect(() => {
     if (!remoteAnnotationsSignal || remoteAnnotationsSignal.sheetKey !== sheetKey) return;
-    if (isDrawingRef.current || hasPendingSaveRef.current) return;
+    if (hasPendingSaveRef.current) return;
     if (!remoteAnnotationsSignal.updatedAt) return;
     if (remoteAnnotationsSignal.updatedAt <= localUpdatedAtRef.current) return;
 
-    // Schedule via microtask so React hooks lint never sees synchronous setState in effect
     const timer = window.setTimeout(() => {
       setAnnotations((prev) => {
         if (remoteAnnotationsSignal.updatedAt <= prev.updatedAt) return prev;
@@ -351,57 +751,7 @@ function BoardingSheetSurface({
       });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [hasPendingSaveRef, isDrawingRef, localUpdatedAtRef, remoteAnnotationsSignal, sheetKey]);
-
-  const handleAddStroke = useCallback(
-    (cellKey: string, stroke: InkStroke) => {
-      setConfirmClearAll(false);
-      setUndoStack((prev) => [...prev.slice(-49), { kind: "add", cellKey, stroke }]);
-      setAnnotations((prev) => {
-        const nextCellStrokes = [...(prev.strokesByCell[cellKey] ?? []), stroke];
-        const next: BoardingSheetAnnotations = {
-          ...prev,
-          sheetKey,
-          updatedAt: new Date().toISOString(),
-          strokesByCell: {
-            ...prev.strokesByCell,
-            [cellKey]: nextCellStrokes,
-          },
-        };
-        persistAnnotations(next);
-        return next;
-      });
-    },
-    [persistAnnotations, sheetKey]
-  );
-
-  const handleEraseStroke = useCallback(
-    (cellKey: string, strokeId: string) => {
-      setConfirmClearAll(false);
-      setAnnotations((prev) => {
-        const current = prev.strokesByCell[cellKey] ?? [];
-        const removed = current.find((s) => s.id === strokeId);
-        if (!removed) return prev;
-        setUndoStack((u) => [...u.slice(-49), { kind: "erase", cellKey, stroke: removed }]);
-        const remaining = current.filter((s) => s.id !== strokeId);
-        const nextStrokesByCell = { ...prev.strokesByCell };
-        if (remaining.length > 0) {
-          nextStrokesByCell[cellKey] = remaining;
-        } else {
-          delete nextStrokesByCell[cellKey];
-        }
-        const next: BoardingSheetAnnotations = {
-          ...prev,
-          sheetKey,
-          updatedAt: new Date().toISOString(),
-          strokesByCell: nextStrokesByCell,
-        };
-        persistAnnotations(next);
-        return next;
-      });
-    },
-    [persistAnnotations, sheetKey]
-  );
+  }, [hasPendingSaveRef, localUpdatedAtRef, remoteAnnotationsSignal, sheetKey]);
 
   const handleToggleCheckedSeat = useCallback(
     (seatLabel: string) => {
@@ -425,81 +775,20 @@ function BoardingSheetSurface({
     [persistAnnotations, sheetKey]
   );
 
-  const handleClearSeatInk = useCallback(
-    (seatLabel: string) => {
-      const cellKey = `seat:${seatLabel}`;
+  const handleHeaderFieldChange = useCallback(
+    (field: "plateOverride" | "driverNote" | "cashOrTripNote", value: string) => {
       setAnnotations((prev) => {
-        if (!prev.strokesByCell[cellKey]?.length) return prev;
-        const nextStrokesByCell = { ...prev.strokesByCell };
-        delete nextStrokesByCell[cellKey];
         const next: BoardingSheetAnnotations = {
           ...prev,
           sheetKey,
           updatedAt: new Date().toISOString(),
-          strokesByCell: nextStrokesByCell,
+          [field]: value,
         };
         persistAnnotations(next);
         return next;
       });
-      onDismissAlert(seatLabel);
     },
-    [onDismissAlert, persistAnnotations, sheetKey]
-  );
-
-  const handleUndo = useCallback(() => {
-    const last = undoStack[undoStack.length - 1];
-    if (!last) return;
-    setUndoStack((prev) => prev.slice(0, -1));
-
-    setAnnotations((prev) => {
-      const current = prev.strokesByCell[last.cellKey] ?? [];
-      const nextStrokesByCell = { ...prev.strokesByCell };
-
-      if (last.kind === "add") {
-        const remaining = current.filter((s) => s.id !== last.stroke.id);
-        if (remaining.length > 0) nextStrokesByCell[last.cellKey] = remaining;
-        else delete nextStrokesByCell[last.cellKey];
-      } else {
-        if (!current.some((s) => s.id === last.stroke.id)) {
-          nextStrokesByCell[last.cellKey] = [...current, last.stroke];
-        }
-      }
-
-      const next: BoardingSheetAnnotations = {
-        ...prev,
-        sheetKey,
-        updatedAt: new Date().toISOString(),
-        strokesByCell: nextStrokesByCell,
-      };
-      persistAnnotations(next);
-      return next;
-    });
-  }, [persistAnnotations, sheetKey, undoStack]);
-
-  const handleClearAllInk = useCallback(() => {
-    if (!confirmClearAll) {
-      setConfirmClearAll(true);
-      return;
-    }
-    setConfirmClearAll(false);
-    setUndoStack([]);
-    setAnnotations((prev) => {
-      const next: BoardingSheetAnnotations = {
-        ...prev,
-        sheetKey,
-        updatedAt: new Date().toISOString(),
-        strokesByCell: {},
-      };
-      persistAnnotations(next);
-      return next;
-    });
-  }, [confirmClearAll, persistAnnotations, sheetKey]);
-
-  const handleDrawingChange = useCallback(
-    (drawing: boolean) => {
-      isDrawingRef.current = drawing;
-    },
-    [isDrawingRef]
+    [persistAnnotations, sheetKey]
   );
 
   // Boarding stats
@@ -508,16 +797,19 @@ function BoardingSheetSurface({
     [grid.cells]
   );
   const bookedSeats = allSeats.filter((s) => s.status !== "blank");
+  const paidCount = bookedSeats.filter((s) => s.status === "paid").length;
+  const holdCount = bookedSeats.filter((s) => s.status === "on_hold").length;
   const blankSeatsCount = allSeats.filter((s) => s.status === "blank").length;
   const boardedCount = bookedSeats.filter((s) => Boolean(annotations.checkedSeats[s.label])).length;
-  const totalStrokesCount = Object.values(annotations.strokesByCell).reduce(
-    (acc, list) => acc + list.length,
-    0
+  const sortedManifestSeats = useMemo(
+    () => [...allSeats].sort((a, b) => compareSeatLabels(a.label, b.label)),
+    [allSeats]
   );
+  const effectivePlate = annotations.plateOverride?.trim() || grid.plateNumber;
 
   return (
     <div className="space-y-3">
-      {/* Tally + Undo/Clear Bar */}
+      {/* Tally Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 font-bold text-white">
@@ -529,258 +821,243 @@ function BoardingSheetSurface({
           <span className="text-slate-500 dark:text-slate-400">
             {grid.originName} → {grid.destinationName} ({grid.bookmebusDate})
           </span>
-          {grid.plateNumber && (
+          {effectivePlate && (
             <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              Plate: {grid.plateNumber}
+              Plate: {effectivePlate}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
             Booked: {bookedSeats.length}/{allSeats.length}
           </span>
           <span className="rounded-md bg-emerald-50 px-2 py-1 font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+            Paid: {paidCount}
+          </span>
+          {holdCount > 0 && (
+            <span className="rounded-md bg-amber-50 px-2 py-1 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+              Hold: {holdCount}
+            </span>
+          )}
+          <span className="rounded-md bg-emerald-100 px-2 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200">
             Boarded ✓: {boardedCount}/{bookedSeats.length}
           </span>
-          <span className="rounded-md bg-amber-50 px-2 py-1 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+          <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             Blank: {blankSeatsCount}
           </span>
-          <button
-            type="button"
-            disabled={undoStack.length === 0}
-            onClick={handleUndo}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            ↶ Undo
-          </button>
-          <button
-            type="button"
-            disabled={totalStrokesCount === 0}
-            onClick={handleClearAllInk}
-            className={cn(
-              "rounded-lg border px-2.5 py-1 font-semibold transition disabled:opacity-40",
-              confirmClearAll
-                ? "border-rose-600 bg-rose-600 text-white hover:bg-rose-700"
-                : "border-slate-200 bg-white text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-800 dark:text-rose-400"
-            )}
-          >
-            {confirmClearAll ? "Confirm Clear Ink?" : "Clear All Ink"}
-          </button>
         </div>
       </div>
 
-      {/* High-Contrast Clipboard Surface (Paper-like light cards so blue/black/red ink pops outdoors) */}
-      <div className="rounded-2xl border border-slate-300 bg-slate-100 p-2.5 shadow-inner sm:p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
-        {/* Top Driver / Van Scratchpad Box */}
-        <div className="relative mb-3 h-[112px] overflow-hidden rounded-xl border border-slate-300 bg-white text-slate-900 shadow-sm">
-          <div className="pointer-events-none flex h-full flex-col justify-between p-3 select-none">
-            <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              <span>Driver / Plate / Total Cash Scratchpad</span>
-              <span className="font-mono text-[11px] text-slate-400">
-                Ink strokes: {annotations.strokesByCell.header?.length ?? 0}
-              </span>
-            </div>
-            <div className="space-y-3">
-              <div className="border-b border-dashed border-slate-200" />
-              <div className="border-b border-dashed border-slate-200" />
-              <div className="text-[11px] text-slate-400">
-                Write driver name, phone, plate number, or collected cash with pen — preserved during live seat updates
-              </div>
-            </div>
-          </div>
-
-          <BoardingInkPad
-            cellKey="header"
-            strokes={annotations.strokesByCell.header ?? []}
-            activeTool={activeTool}
-            inputMode={inputMode}
-            onAddStroke={handleAddStroke}
-            onEraseStroke={handleEraseStroke}
-            onDrawingChange={handleDrawingChange}
+      {/* Printable Driver / Plate / Trip Remark Bar */}
+      <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Vehicle Plate No. (Printed &amp; Voice)
+          </label>
+          <input
+            type="text"
+            value={annotations.plateOverride ?? ""}
+            onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
+            placeholder={grid.plateNumber || "e.g. 2AK 57-01"}
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Driver Name &amp; Phone (Printed)
+          </label>
+          <input
+            type="text"
+            value={annotations.driverNote ?? ""}
+            onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
+            placeholder="e.g. បងសំបូរ 012 345 678"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Trip / Cash Remark (Printed)
+          </label>
+          <input
+            type="text"
+            value={annotations.cashOrTripNote ?? ""}
+            onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
+            placeholder="Optional gate / cash note..."
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+        </div>
+      </div>
 
-        {/* 2D Van Seat Grid — Fixed card height guarantees zero ink drift on live updates */}
-        <div
-          className={cn(
-            "grid gap-2.5",
-            grid.cols === 4
-              ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-              : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
-          )}
-        >
-          {grid.cells.map((row, rowIndex) =>
-            row.map((seat, colIndex) => {
-              if (!seat) {
-                return (
-                  <div
-                    key={`empty-${rowIndex}-${colIndex}`}
-                    className="hidden h-[242px] items-center justify-center rounded-xl border border-dashed border-slate-300/80 bg-slate-200/60 text-[11px] font-medium text-slate-400 lg:flex"
-                  >
-                    {rowIndex === 0 && colIndex === 0 ? "Driver Side" : "Aisle"}
-                  </div>
-                );
-              }
+      {/* Seat Grid or Manifest Table Surface */}
+      <div className="rounded-2xl border border-slate-300 bg-slate-100 p-2.5 shadow-inner sm:p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
+        {viewMode === "table" ? (
+          <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white text-slate-900 shadow-sm">
+            <table className="min-w-full border-collapse text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+                <tr>
+                  <th className="px-2.5 py-2 text-center">Seat</th>
+                  <th className="px-2.5 py-2">Ticket / Channel</th>
+                  <th className="px-2.5 py-2">Passenger &amp; Phone</th>
+                  <th className="px-2.5 py-2">Type / Issued</th>
+                  <th className="px-2.5 py-2">Pickup &amp; Description (Full)</th>
+                  <th className="px-2.5 py-2 text-center">Status</th>
+                  <th className="px-2.5 py-2 text-center">Boarded</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {sortedManifestSeats.map((seat) => {
+                  const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+                  const alert = alerts[seat.label];
+                  const phones = [seat.phone, seat.secondaryPhone].filter(Boolean).join(" / ");
+                  const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
+                  const fareText = seat.amount
+                    ? `$${seat.amount}`
+                    : seat.fare
+                      ? `$${seat.fare}`
+                      : "";
 
-              const cellKey = `seat:${seat.label}`;
-              const cellStrokes = annotations.strokesByCell[cellKey] ?? [];
-              const isChecked = Boolean(annotations.checkedSeats[seat.label]);
-              const alert = alerts[seat.label];
-
-              return (
-                <div
-                  key={cellKey}
-                  className={cn(
-                    "relative h-[242px] overflow-hidden rounded-xl border bg-white text-slate-900 shadow-sm transition-shadow",
-                    alert?.kind === "new_booking"
-                      ? "border-emerald-500 ring-2 ring-emerald-400/70"
-                      : alert?.kind === "seat_changed"
-                        ? "border-amber-500 ring-2 ring-amber-400/80"
-                        : alert?.kind === "info_updated"
-                          ? "border-sky-400 ring-2 ring-sky-300/60"
-                          : isChecked
-                            ? "border-emerald-300 bg-emerald-50/30"
-                            : "border-slate-300"
-                  )}
-                >
-                  {/* Layer 1: Live BookMeBus Passenger Data (Bottom) */}
-                  <div
-                    className={cn(
-                      "flex h-full flex-col p-2.5 text-[12px] leading-snug",
-                      activeTool === "scroll" ? "select-text" : "select-none"
-                    )}
-                  >
-                    {/* Card Header */}
-                    <div className="mb-1.5 flex items-start justify-between gap-1.5 border-b border-slate-100 pb-1.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        <span className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-blue-600 px-1.5 text-[11px] font-bold text-white">
+                  return (
+                    <tr
+                      key={`row:${seat.label}`}
+                      className={cn(
+                        alert?.kind === "new_booking"
+                          ? "bg-emerald-50/70"
+                          : alert?.kind === "seat_changed"
+                            ? "bg-amber-50/70"
+                            : alert?.kind === "info_updated"
+                              ? "bg-sky-50/70"
+                              : isChecked
+                                ? "bg-emerald-50/40"
+                                : seat.status === "blank"
+                                  ? "bg-slate-50/70 text-slate-400"
+                                  : "bg-white"
+                      )}
+                    >
+                      <td className="px-2.5 py-2 text-center align-top">
+                        <span className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-1.5 text-[11px] font-bold text-white">
                           {seat.label}
                         </span>
-                        {seat.status !== "blank" && (
-                          <span className="rounded bg-sky-500 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                            Direct
-                          </span>
-                        )}
-                        {seat.reservationBadgeCode && (
-                          <span className="truncate font-mono text-[11px] font-bold text-slate-800">
-                            {seat.reservationBadgeCode}
-                          </span>
-                        )}
-                      </div>
+                      </td>
 
-                      {/* z-20 Tap Check-In Box sits above ink layer so staff can always tap ✓ */}
-                      <button
-                        type="button"
-                        onClick={() => handleToggleCheckedSeat(seat.label)}
-                        title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
-                        className={cn(
-                          "relative z-20 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-bold transition",
-                          isChecked
-                            ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                            : "border-slate-300 bg-white/90 text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
-                        )}
-                      >
-                        ✓
-                      </button>
-                    </div>
-
-                    {/* Diff / Live Event Banner */}
-                    {alert && (
-                      <div
-                        className={cn(
-                          "relative z-20 mb-1 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold",
-                          alert.kind === "new_booking"
-                            ? "bg-emerald-100 text-emerald-900"
-                            : alert.kind === "seat_changed"
-                              ? "bg-amber-100 text-amber-900"
-                              : "bg-sky-100 text-sky-900"
-                        )}
-                      >
-                        <span className="truncate">
-                          {alert.label}
-                          {alert.detail ? ` • ${alert.detail}` : ""}
-                        </span>
-                        <span className="flex shrink-0 items-center gap-1">
-                          {alert.kind === "seat_changed" && cellStrokes.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearSeatInk(seat.label)}
-                              className="rounded bg-amber-700 px-1 py-0.5 text-[9px] text-white hover:bg-amber-800"
-                            >
-                              Clear Ink
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onDismissAlert(seat.label)}
-                            aria-label="Dismiss seat alert"
-                            className="rounded px-1 text-[10px] hover:bg-black/10"
-                          >
-                            ×
-                          </button>
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Seat Body */}
-                    {seat.status === "blank" ? (
-                      <div className="flex flex-1 flex-col items-center justify-center text-center">
-                        <span className="text-sm font-bold tracking-widest text-slate-400">
-                          BLANK
-                        </span>
-                        <span className="mt-1 text-[10px] text-slate-400">
-                          Write hold/walk-in note here
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-1 flex-col justify-between overflow-hidden">
-                        <div className="space-y-0.5 overflow-hidden">
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="truncate font-semibold text-slate-900">
-                              {seat.passengerName || "Passenger"}
-                            </span>
-                            {seat.phone && (
-                              <span className="shrink-0 font-mono text-[11px] font-semibold text-slate-700">
-                                {seat.phone}
+                      {seat.status === "blank" ? (
+                        <>
+                          <td colSpan={4} className="px-2.5 py-2.5 text-xs italic text-slate-400">
+                            BLANK — Available seat
+                            {alert && (
+                              <span className="ml-2 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold not-italic text-amber-900">
+                                {alert.label}
+                                {alert.detail ? ` • ${alert.detail}` : ""}
                               </span>
                             )}
-                          </div>
-
-                          {seat.email && (
-                            <div className="truncate text-[10px] text-slate-500">
-                              ✉ {seat.email}
+                          </td>
+                          <td className="px-2.5 py-2 text-center">—</td>
+                          <td className="px-2.5 py-2 text-center">—</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-2.5 py-2 align-top">
+                            <div className="flex flex-wrap items-center gap-1">
+                              {seat.channelBadge && (
+                                <span
+                                  className={cn(
+                                    "rounded px-1.5 py-0.5 text-[10px] font-semibold text-white",
+                                    seat.channelBadge === "Agency"
+                                      ? "bg-indigo-600"
+                                      : seat.channelBadge === "Online"
+                                        ? "bg-teal-600"
+                                        : "bg-sky-500"
+                                  )}
+                                >
+                                  {seat.channelBadge}
+                                </span>
+                              )}
+                              {seat.reservationBadgeCode && (
+                                <span className="font-mono text-[11px] font-bold text-slate-800">
+                                  {seat.reservationBadgeCode}
+                                </span>
+                              )}
+                              {seat.reservationUrl && (
+                                <a
+                                  href={seat.reservationUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="font-semibold text-blue-600 hover:underline"
+                                  title="Open reservation on BookMeBus"
+                                >
+                                  ↗
+                                </a>
+                              )}
                             </div>
-                          )}
+                            {(seat.relatedSeats || seat.referenceCode) && (
+                              <div className="mt-0.5 text-[10px] text-slate-500">
+                                {[
+                                  seat.relatedSeats ? `Seats: ${seat.relatedSeats}` : "",
+                                  seat.referenceCode ? `Ref: ${seat.referenceCode}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" • ")}
+                              </div>
+                            )}
+                            {alert && (
+                              <div className="mt-1 inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                                <span>{alert.label}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => onDismissAlert(seat.label)}
+                                  className="px-0.5 hover:text-black"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                            )}
+                          </td>
 
-                          {(seat.issuer || seat.createdAt) && (
-                            <div className="truncate text-[10px] text-slate-500">
-                              <span className="italic">Issued:</span>{" "}
-                              {[seat.issuer, seat.createdAt].filter(Boolean).join(" • ")}
+                          <td className="px-2.5 py-2 align-top">
+                            <div className="font-semibold text-slate-900">
+                              {seat.passengerName || "Passenger"}
                             </div>
-                          )}
+                            {phones && (
+                              <div className="font-mono text-[11px] font-semibold text-slate-700">
+                                {phones}
+                              </div>
+                            )}
+                            {seat.email && (
+                              <div className="text-[10px] text-slate-500">✉ {seat.email}</div>
+                            )}
+                          </td>
 
-                          {seat.ticketType && (
-                            <div className="truncate text-[10px] text-slate-600">
-                              <span className="italic text-slate-500">Type:</span> {seat.ticketType}
-                            </div>
-                          )}
+                          <td className="px-2.5 py-2 align-top text-[11px]">
+                            {seat.ticketType && (
+                              <div className="font-medium text-slate-700">
+                                {seat.ticketType}
+                                {fareText ? ` (${fareText})` : ""}
+                              </div>
+                            )}
+                            {(seat.issuer || seat.createdAt) && (
+                              <div className="text-[10px] text-slate-500">
+                                {[seat.issuer, seat.createdAt].filter(Boolean).join(" • ")}
+                              </div>
+                            )}
+                          </td>
 
-                          {(seat.description || seat.pickupAddress || seat.pickupNote) && (
-                            <div className="mt-1 line-clamp-3 rounded bg-amber-50/80 px-1.5 py-1 text-[11px] font-medium leading-tight text-slate-900">
-                              {seat.description || seat.pickupAddress || seat.pickupNote}
-                            </div>
-                          )}
-                        </div>
+                          <td className="max-w-md px-2.5 py-2 align-top">
+                            {(pickupText || seat.isRequestPickup) && (
+                              <div className="mb-1 rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-900">
+                                📍 {pickupText || "Pickup requested"}
+                              </div>
+                            )}
+                            {seat.description && (
+                              <div className="whitespace-pre-wrap break-words rounded bg-amber-50/90 px-1.5 py-1 text-[11px] font-medium text-slate-900">
+                                {seat.description}
+                              </div>
+                            )}
+                          </td>
 
-                        <div className="mt-1 flex items-center justify-between border-t border-slate-100 pt-1 text-[10px]">
-                          <span className="text-slate-500">
-                            {seat.direction || `${grid.originName} - ${grid.destinationName}`}
-                          </span>
-                          <span className="flex items-center gap-1.5">
+                          <td className="px-2.5 py-2 text-center align-top">
                             <span
                               className={cn(
-                                "rounded px-1.5 py-0.5 font-bold uppercase",
+                                "inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase",
                                 seat.status === "paid"
                                   ? "bg-emerald-100 text-emerald-800"
                                   : seat.status === "on_hold"
@@ -790,38 +1067,252 @@ function BoardingSheetSurface({
                             >
                               {seat.reservationStatusText || seat.status}
                             </span>
-                            {seat.reservationUrl && (
-                              <a
-                                href={seat.reservationUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="relative z-20 font-semibold text-blue-600 hover:underline"
-                                title="Open reservation on BookMeBus"
-                              >
-                                ↗
-                              </a>
-                            )}
+                          </td>
+
+                          <td className="px-2.5 py-2 text-center align-top">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleCheckedSeat(seat.label)}
+                              title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
+                              className={cn(
+                                "inline-flex h-7 w-7 items-center justify-center rounded-md border text-xs font-bold transition",
+                                isChecked
+                                  ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                                  : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                              )}
+                            >
+                              ✓
+                            </button>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          /* 2D Van Seat Grid — Untruncated original passenger details */
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {grid.cells.map((row, rowIndex) =>
+              row.map((seat, colIndex) => {
+                if (!seat) {
+                  return (
+                    <div
+                      key={`empty-${rowIndex}-${colIndex}`}
+                      className="hidden min-h-[210px] items-center justify-center rounded-xl border border-dashed border-slate-300/80 bg-slate-200/60 text-[11px] font-medium text-slate-400 lg:flex"
+                    >
+                      {rowIndex === 0 && colIndex === 0 ? "Driver Side" : "Aisle"}
+                    </div>
+                  );
+                }
+
+                const cellKey = `seat:${seat.label}`;
+                const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+                const alert = alerts[seat.label];
+                const phones = [seat.phone, seat.secondaryPhone].filter(Boolean).join(" / ");
+                const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
+                const fareText = seat.amount
+                  ? `$${seat.amount}`
+                  : seat.fare
+                    ? `$${seat.fare}`
+                    : "";
+
+                return (
+                  <div
+                    key={cellKey}
+                    className={cn(
+                      "relative flex min-h-[210px] flex-col rounded-xl border bg-white text-slate-900 shadow-sm transition-shadow",
+                      alert?.kind === "new_booking"
+                        ? "border-emerald-500 ring-2 ring-emerald-400/70"
+                        : alert?.kind === "seat_changed"
+                          ? "border-amber-500 ring-2 ring-amber-400/80"
+                          : alert?.kind === "info_updated"
+                            ? "border-sky-400 ring-2 ring-sky-300/60"
+                            : isChecked
+                              ? "border-emerald-300 bg-emerald-50/30"
+                              : "border-slate-300"
+                    )}
+                  >
+                    <div className="flex flex-1 select-text flex-col p-2.5 text-[12px] leading-snug">
+                      {/* Card Header */}
+                      <div className="mb-1.5 flex items-start justify-between gap-1.5 border-b border-slate-100 pb-1.5">
+                        <div className="flex min-w-0 flex-wrap items-center gap-1">
+                          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-blue-600 px-1.5 text-[11px] font-bold text-white">
+                            {seat.label}
+                          </span>
+                          {seat.status !== "blank" && seat.channelBadge && (
+                            <span
+                              className={cn(
+                                "rounded px-1.5 py-0.5 text-[10px] font-semibold text-white",
+                                seat.channelBadge === "Agency"
+                                  ? "bg-indigo-600"
+                                  : seat.channelBadge === "Online"
+                                    ? "bg-teal-600"
+                                    : "bg-sky-500"
+                              )}
+                            >
+                              {seat.channelBadge}
+                            </span>
+                          )}
+                          {seat.reservationBadgeCode && (
+                            <span className="break-all font-mono text-[11px] font-bold text-slate-800">
+                              {seat.reservationBadgeCode}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCheckedSeat(seat.label)}
+                          title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
+                          className={cn(
+                            "relative z-20 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-bold transition",
+                            isChecked
+                              ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                              : "border-slate-300 bg-white/90 text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                          )}
+                        >
+                          ✓
+                        </button>
+                      </div>
+
+                      {/* Diff / Live Event Banner */}
+                      {alert && (
+                        <div
+                          className={cn(
+                            "relative z-20 mb-1 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold",
+                            alert.kind === "new_booking"
+                              ? "bg-emerald-100 text-emerald-900"
+                              : alert.kind === "seat_changed"
+                                ? "bg-amber-100 text-amber-900"
+                                : "bg-sky-100 text-sky-900"
+                          )}
+                        >
+                          <span className="truncate">
+                            {alert.label}
+                            {alert.detail ? ` • ${alert.detail}` : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onDismissAlert(seat.label)}
+                            aria-label="Dismiss seat alert"
+                            className="shrink-0 rounded px-1 text-[10px] hover:bg-black/10"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Seat Body */}
+                      {seat.status === "blank" ? (
+                        <div className="flex flex-1 flex-col items-center justify-center text-center">
+                          <span className="text-sm font-bold tracking-widest text-slate-400">
+                            BLANK
+                          </span>
+                          <span className="mt-1 text-[10px] text-slate-400">
+                            Available seat
                           </span>
                         </div>
-                      </div>
-                    )}
-                  </div>
+                      ) : (
+                        <div className="flex flex-1 flex-col justify-between gap-1.5">
+                          <div className="space-y-0.5">
+                            <div className="flex flex-wrap items-baseline justify-between gap-1">
+                              <span className="font-semibold text-slate-900">
+                                {seat.passengerName || "Passenger"}
+                              </span>
+                              {phones && (
+                                <span className="font-mono text-[11px] font-semibold text-slate-700">
+                                  {phones}
+                                </span>
+                              )}
+                            </div>
 
-                  {/* Layer 2: Seat-Anchored Vector Ink Canvas (Top) */}
-                  <BoardingInkPad
-                    cellKey={cellKey}
-                    strokes={cellStrokes}
-                    activeTool={activeTool}
-                    inputMode={inputMode}
-                    onAddStroke={handleAddStroke}
-                    onEraseStroke={handleEraseStroke}
-                    onDrawingChange={handleDrawingChange}
-                  />
-                </div>
-              );
-            })
-          )}
-        </div>
+                            {(seat.relatedSeats || seat.referenceCode) && (
+                              <div className="text-[10px] text-slate-500">
+                                {[
+                                  seat.relatedSeats ? `Seats: ${seat.relatedSeats}` : "",
+                                  seat.referenceCode ? `Ref: ${seat.referenceCode}` : "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" • ")}
+                              </div>
+                            )}
+
+                            {seat.email && (
+                              <div className="break-all text-[10px] text-slate-500">
+                                ✉ {seat.email}
+                              </div>
+                            )}
+
+                            {(seat.issuer || seat.createdAt) && (
+                              <div className="text-[10px] text-slate-500">
+                                <span className="italic">Issued:</span>{" "}
+                                {[seat.issuer, seat.createdAt].filter(Boolean).join(" • ")}
+                              </div>
+                            )}
+
+                            {seat.ticketType && (
+                              <div className="text-[10px] text-slate-600">
+                                <span className="italic text-slate-500">Type:</span>{" "}
+                                {seat.ticketType}
+                                {fareText ? ` • ${fareText}` : ""}
+                              </div>
+                            )}
+
+                            {(pickupText || seat.isRequestPickup) && (
+                              <div className="mt-1 rounded bg-sky-50 px-1.5 py-1 text-[11px] font-semibold leading-tight text-sky-900">
+                                📍 {pickupText || "Pickup requested"}
+                              </div>
+                            )}
+
+                            {seat.description && (
+                              <div className="mt-1 whitespace-pre-wrap break-words rounded bg-amber-50/90 px-1.5 py-1 text-[11px] font-medium leading-tight text-slate-900">
+                                {seat.description}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-1 text-[10px]">
+                            <span className="text-slate-500">
+                              {seat.direction || `${grid.originName} - ${grid.destinationName}`}
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  "rounded px-1.5 py-0.5 font-bold uppercase",
+                                  seat.status === "paid"
+                                    ? "bg-emerald-100 text-emerald-800"
+                                    : seat.status === "on_hold"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-slate-200 text-slate-700"
+                                )}
+                              >
+                                {seat.reservationStatusText || seat.status}
+                              </span>
+                              {seat.reservationUrl && (
+                                <a
+                                  href={seat.reservationUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="relative z-20 font-semibold text-blue-600 hover:underline"
+                                  title="Open reservation on BookMeBus"
+                                >
+                                  ↗
+                                </a>
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -868,8 +1359,7 @@ export function BoardingWorkspace({
   const [remoteAnnotationsSignal, setRemoteAnnotationsSignal] =
     useState<BoardingSheetAnnotations | null>(null);
 
-  const [activeTool, setActiveTool] = useState<InkTool>("pen_blue");
-  const [inputMode, setInputMode] = useState<InkInputMode>("pen_and_touch");
+  const [viewMode, setViewMode] = useState<BoardingViewMode>("grid");
   const [autoLive, setAutoLive] = useState(true);
   const [isLoadingGrid, setIsLoadingGrid] = useState(() => !initialDemoMode && !initialGrid);
   const [syncStatus, setSyncStatus] = useState<"saved" | "saving" | "offline">("saved");
@@ -885,11 +1375,13 @@ export function BoardingWorkspace({
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  const isDrawingRef = useRef(false);
   const hasPendingSaveRef = useRef(false);
   const localUpdatedAtRef = useRef("");
-  const strokesRef = useRef<Record<string, InkStroke[]>>({});
-  const checkedRef = useRef<Record<string, boolean>>({});
+  const annotationsRef = useRef<BoardingSheetAnnotations>({
+    sheetKey: "",
+    updatedAt: "",
+    checkedSeats: {},
+  });
   const gridRef = useRef<BoardingGridResponse>(grid);
   const alertsRef = useRef<Record<string, SeatDiffAlert>>(alerts);
   const didInitialFetchRef = useRef(Boolean(initialGrid));
@@ -914,9 +1406,7 @@ export function BoardingWorkspace({
       const diff = computeGridDiffAlerts(
         gridRef.current,
         nextGrid,
-        alertsRef.current,
-        strokesRef.current,
-        checkedRef.current
+        alertsRef.current
       );
       setGrid(nextGrid);
       setAlerts(diff.alerts);
@@ -1095,16 +1585,16 @@ export function BoardingWorkspace({
     });
   }, []);
 
-  const toolButtons: Array<{ id: InkTool; label: string; dotClass?: string }> = [
-    { id: "pen_blue", label: "Blue Pen", dotClass: "bg-blue-700" },
-    { id: "pen_black", label: "Black Pen", dotClass: "bg-slate-900" },
-    { id: "pen_red", label: "Red Pen", dotClass: "bg-red-600" },
-    { id: "highlighter_green", label: "Highlight", dotClass: "bg-emerald-500" },
-    { id: "eraser", label: "Eraser" },
-    { id: "scroll", label: "Scroll / Select" },
-  ];
-
   const openLogin = onExternalOpenLogin ?? (() => setShowLoginModal(true));
+
+  const handlePrintDepartureList = useCallback(() => {
+    const html = buildBoardingPrintHtml({
+      grid,
+      annotations: annotationsRef.current,
+      viewMode,
+    });
+    printHtmlViaHiddenFrame(html);
+  }, [grid, viewMode]);
 
   const fullscreenParams = new URLSearchParams({
     origin: String(originId),
@@ -1129,7 +1619,7 @@ export function BoardingWorkspace({
       {demoMode ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Test Live Updates While Writing:
+            Test Live Updates:
           </span>
           <button
             type="button"
@@ -1156,7 +1646,7 @@ export function BoardingWorkspace({
             type="button"
             onClick={() => {
               setAlerts({});
-              setLiveToast("Demo seats reset (your pen notes remain untouched).");
+              setLiveToast("Demo seats reset.");
               setGrid(createDemoBoardingGrid());
             }}
             className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -1312,74 +1802,12 @@ export function BoardingWorkspace({
       </span>
       <span className="text-[11px] text-slate-500 dark:text-slate-400">
         {syncStatus === "saving"
-          ? "Saving ink..."
+          ? "Saving..."
           : syncStatus === "offline"
             ? "Saved locally (offline)"
-            : "Ink synced ✓"}
+            : "Synced ✓"}
       </span>
     </>
-  );
-
-  const penToolbar = (
-    <div
-      className={cn(
-        "sticky top-0 z-30 border-slate-200 bg-white/95 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95",
-        embedded ? "rounded-xl border shadow-xs" : "border-b"
-      )}
-    >
-      <div
-        className={cn(
-          "flex flex-wrap items-center justify-between gap-2 px-3 py-2",
-          !embedded && "mx-auto max-w-[1440px] sm:px-5"
-        )}
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          {toolButtons.map((btn) => (
-            <button
-              key={btn.id}
-              type="button"
-              onClick={() => setActiveTool(btn.id)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
-                activeTool === btn.id
-                  ? "border-slate-900 bg-slate-900 text-white shadow-sm dark:border-blue-500 dark:bg-blue-600"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-              )}
-            >
-              {btn.dotClass && <span className={cn("h-2.5 w-2.5 rounded-full", btn.dotClass)} />}
-              {btn.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 p-1 text-xs dark:border-slate-700 dark:bg-slate-800">
-          <button
-            type="button"
-            onClick={() => setInputMode("pen_and_touch")}
-            className={cn(
-              "rounded-md px-2 py-1 font-semibold transition",
-              inputMode === "pen_and_touch"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white"
-                : "text-slate-600 dark:text-slate-300"
-            )}
-          >
-            ✍ Pen + Finger
-          </button>
-          <button
-            type="button"
-            onClick={() => setInputMode("stylus_only")}
-            className={cn(
-              "rounded-md px-2 py-1 font-semibold transition",
-              inputMode === "stylus_only"
-                ? "bg-white text-slate-900 shadow-sm dark:bg-slate-700 dark:text-white"
-                : "text-slate-600 dark:text-slate-300"
-            )}
-          >
-            🌴 Palm Reject (Stylus)
-          </button>
-        </div>
-      </div>
-    </div>
   );
 
   const sheetBody = (
@@ -1441,17 +1869,14 @@ export function BoardingWorkspace({
           key={activeSheetKey}
           sheetKey={activeSheetKey}
           grid={grid}
+          viewMode={viewMode}
           serverAnnotations={serverAnnotations}
-          activeTool={activeTool}
-          inputMode={inputMode}
           alerts={alerts}
           onDismissAlert={handleDismissAlert}
           onSyncStatusChange={setSyncStatus}
-          isDrawingRef={isDrawingRef}
           hasPendingSaveRef={hasPendingSaveRef}
           localUpdatedAtRef={localUpdatedAtRef}
-          strokesRef={strokesRef}
-          checkedRef={checkedRef}
+          annotationsRef={annotationsRef}
           remoteAnnotationsSignal={remoteAnnotationsSignal}
         />
       )}
@@ -1486,6 +1911,43 @@ export function BoardingWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  className={cn(
+                    "rounded-md px-2 py-1 font-semibold transition",
+                    viewMode === "grid"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  )}
+                >
+                  🚐 2D Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("table")}
+                  className={cn(
+                    "rounded-md px-2 py-1 font-semibold transition",
+                    viewMode === "table"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  )}
+                >
+                  📋 Table (1–15)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={grid.cells.length === 0}
+                onClick={handlePrintDepartureList}
+                title="Print A4 Departure List in active Grid or Table layout"
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+              >
+                🖨 Print A4
+              </button>
+
               {onOpenVoiceAnnounce && (
                 <button
                   type="button"
@@ -1494,7 +1956,8 @@ export function BoardingWorkspace({
                       originId: grid.originId || originId,
                       destinationId: grid.destinationId || destinationId,
                       departureTime: grid.selectedTrip?.departureTime || timeHint || "09:00 AM",
-                      plateNumber: grid.plateNumber || "",
+                      plateNumber:
+                        annotationsRef.current.plateOverride?.trim() || grid.plateNumber || "",
                     })
                   }
                   title="Announce this departure in Khmer & English on lobby speaker"
@@ -1518,12 +1981,12 @@ export function BoardingWorkspace({
               </button>
 
               <a
-                href={grid.sellTicketsUrl}
+                href={grid.departureListUrl || grid.sellTicketsUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
               >
-                Open BookMeBus ↗
+                Original BMB ↗
               </a>
 
               <Link
@@ -1553,6 +2016,43 @@ export function BoardingWorkspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  className={cn(
+                    "rounded-md px-2 py-1 font-semibold transition",
+                    viewMode === "grid"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  )}
+                >
+                  🚐 2D Grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("table")}
+                  className={cn(
+                    "rounded-md px-2 py-1 font-semibold transition",
+                    viewMode === "table"
+                      ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
+                      : "text-slate-600 dark:text-slate-300"
+                  )}
+                >
+                  📋 Table (1–15)
+                </button>
+              </div>
+
+              <button
+                type="button"
+                disabled={grid.cells.length === 0}
+                onClick={handlePrintDepartureList}
+                title="Print A4 Departure List in active Grid or Table layout"
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+              >
+                🖨 Print A4
+              </button>
+
               {onOpenVoiceAnnounce && (
                 <button
                   type="button"
@@ -1561,7 +2061,8 @@ export function BoardingWorkspace({
                       originId: grid.originId || originId,
                       destinationId: grid.destinationId || destinationId,
                       departureTime: grid.selectedTrip?.departureTime || timeHint || "09:00 AM",
-                      plateNumber: grid.plateNumber || "",
+                      plateNumber:
+                        annotationsRef.current.plateOverride?.trim() || grid.plateNumber || "",
                     })
                   }
                   title="Announce this departure in Khmer & English on lobby speaker"
@@ -1585,12 +2086,12 @@ export function BoardingWorkspace({
               </button>
 
               <a
-                href={grid.sellTicketsUrl}
+                href={grid.departureListUrl || grid.sellTicketsUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
               >
-                Open BookMeBus ↗
+                Original BMB ↗
               </a>
 
               <button
@@ -1605,8 +2106,6 @@ export function BoardingWorkspace({
           {controlsBar}
         </header>
       )}
-
-      {penToolbar}
 
       {embedded ? sheetBody : <main>{sheetBody}</main>}
 

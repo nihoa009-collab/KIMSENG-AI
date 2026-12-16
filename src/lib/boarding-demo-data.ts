@@ -49,6 +49,19 @@ function makeSeat(
     rawStatus: status === "blank" ? 0 : status === "on_hold" ? 2 : 1,
     reservationNumber,
     reservationBadgeCode: overrides.reservationBadgeCode ?? "",
+    channelBadge:
+      status === "blank"
+        ? ""
+        : overrides.channelBadge ??
+          (/online/i.test(overrides.ticketType ?? "")
+            ? "Online"
+            : /agency/i.test(overrides.ticketType ?? "")
+              ? "Agency"
+              : "Direct"),
+    referenceCode: overrides.referenceCode ?? "",
+    isRequestPickup: overrides.isRequestPickup ?? false,
+    fare: overrides.fare ?? (status === "blank" ? "" : "12.0"),
+    amount: overrides.amount ?? (status === "blank" ? "" : "12.0"),
     reservationUrl: reservationNumber
       ? `${BOOKMEBUS_BASE_URL}/en/admin/reservations?cur_code=usd&query_param=${encodeURIComponent(
           reservationNumber
@@ -235,6 +248,7 @@ export function createDemoBoardingGrid(): BoardingGridResponse {
     cols: 4,
     cells,
     sellTicketsUrl: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?origin=1&destination=6&on_date=10%2F12%2F2026&round_trip=false`,
+    departureListUrl: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?origin=1&destination=6&on_date=10%2F12%2F2026&round_trip=false`,
     fetchedAt: "2026-12-10T15:20:00.000Z",
   };
 }

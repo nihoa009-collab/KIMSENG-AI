@@ -18,6 +18,11 @@ export interface BoardingSeatData {
   rawStatus: number;
   reservationNumber: string;
   reservationBadgeCode: string;
+  channelBadge: string;
+  referenceCode: string;
+  isRequestPickup: boolean;
+  fare: string;
+  amount: string;
   reservationUrl: string;
   passengerName: string;
   gender: string;
@@ -56,39 +61,17 @@ export interface BoardingGridResponse {
   cols: number;
   cells: Array<Array<BoardingSeatData | null>>;
   sellTicketsUrl: string;
+  departureListUrl: string;
   fetchedAt: string;
-}
-
-export type InkTool =
-  | "pen_blue"
-  | "pen_black"
-  | "pen_red"
-  | "highlighter_green"
-  | "eraser"
-  | "scroll";
-
-export type StrokeTool =
-  | "pen_blue"
-  | "pen_black"
-  | "pen_red"
-  | "highlighter_green";
-
-export type InkInputMode = "pen_and_touch" | "stylus_only";
-
-export type InkPoint = [number, number, number]; // [xNorm, yNorm, pressure] in 0..1
-
-export interface InkStroke {
-  id: string;
-  tool: StrokeTool;
-  points: InkPoint[];
-  createdAt: number;
 }
 
 export interface BoardingSheetAnnotations {
   sheetKey: string;
   updatedAt: string;
-  strokesByCell: Record<string, InkStroke[]>; // keys: "header" | "seat:1" .. "seat:15"
   checkedSeats: Record<string, boolean>; // keys: seat label "1" .. "15"
+  driverNote?: string;
+  plateOverride?: string;
+  cashOrTripNote?: string;
 }
 
 export interface SeatDiffAlert {

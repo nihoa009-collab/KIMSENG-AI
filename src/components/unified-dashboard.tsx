@@ -1211,7 +1211,7 @@ export function UnifiedDashboard({
               onClick={() =>
                 setActiveTopView((prev) => (prev === "boarding" ? "booking" : "boarding"))
               }
-              title="Toggle live passenger boarding list with virtual stylus notes"
+              title="Toggle live passenger boarding list"
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
                 activeTopView === "boarding"

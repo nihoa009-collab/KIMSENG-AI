@@ -11,7 +11,7 @@ import type { BoardingGridResponse, BoardingSheetAnnotations } from "@/types/boa
 export const metadata: Metadata = {
   title: "Live Tablet Boarding Sheet | KS AI",
   description:
-    "Tablet-ready live departure passenger sheet with seat-anchored stylus notes and real-time BookMeBus updates.",
+    "Live departure passenger boarding sheet with per-seat check-in and real-time BookMeBus updates.",
 };
 
 interface BoardingPageProps {
