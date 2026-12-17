@@ -1278,44 +1278,44 @@ function BoardingSheetSurface({
     <div className="space-y-3">
       {/* Modern Tally Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2 text-[15.5px]">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 font-bold text-white">
             {grid.vehicleType || "VIP VAN"}
           </span>
-          <span className="font-mono text-[18px] font-extrabold text-slate-900 dark:text-white">
+          <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white">
             {grid.selectedTrip?.departureTime ?? "—"}
           </span>
           <span className="text-slate-500 dark:text-slate-400">
             {grid.originName} → {grid.destinationName} ({grid.bookmebusDate})
           </span>
           {effectivePlate && (
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[14px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
               Plate: {effectivePlate}
             </span>
           )}
           {effectiveDriver && (
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[14px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
               Driver: {effectiveDriver}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-[15.5px]">
-          <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
             Booked: {bookedSeats.length}/{allSeats.length}
           </span>
-          <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+          <span className="rounded-md bg-emerald-50 px-2 py-1 font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
             Paid: {paidCount}
           </span>
           {holdCount > 0 && (
-            <span className="rounded-md bg-amber-50 px-2.5 py-1 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+            <span className="rounded-md bg-amber-50 px-2 py-1 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
               Hold: {holdCount}
             </span>
           )}
-          <span className="rounded-md bg-emerald-100 px-2.5 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200">
+          <span className="rounded-md bg-emerald-100 px-2 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200">
             Boarded ✓: {boardedCount}/{bookedSeats.length}
           </span>
-          <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             Blank: {blankSeatsCount}
           </span>
         </div>
@@ -1324,7 +1324,7 @@ function BoardingSheetSurface({
       {/* Modern Printable Driver / Plate / Trip Remark Bar */}
       <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
         <div>
-          <label className="mb-1 block text-[14px] font-semibold text-slate-500 dark:text-slate-400">
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Vehicle Plate No. (Printed &amp; Voice)
           </label>
           <input
@@ -1332,11 +1332,11 @@ function BoardingSheetSurface({
             value={annotations.plateOverride ?? ""}
             onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
             placeholder={grid.plateNumber || "e.g. 2AK 57-01"}
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-[15.5px] font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[14px] font-semibold text-slate-500 dark:text-slate-400">
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Driver Name &amp; Phone (Printed)
           </label>
           <input
@@ -1344,11 +1344,11 @@ function BoardingSheetSurface({
             value={annotations.driverNote ?? ""}
             onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
             placeholder={grid.driverSummary || "e.g. បងសំបូរ 012 345 678"}
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[15.5px] font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[14px] font-semibold text-slate-500 dark:text-slate-400">
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             Trip / Cash Remark (Printed)
           </label>
           <input
@@ -1356,7 +1356,7 @@ function BoardingSheetSurface({
             value={annotations.cashOrTripNote ?? ""}
             onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
             placeholder="Optional gate / cash note..."
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[15.5px] font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
       </div>
@@ -2123,32 +2123,32 @@ export function BoardingWorkspace({
     <div
       className={cn(
         "flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 dark:border-slate-800/80",
-        !embedded && "mx-auto max-w-[1680px] sm:px-5"
+        !embedded && "mx-auto max-w-[1440px] sm:px-5"
       )}
     >
       {demoMode ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[15px] font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
             Test Live Updates:
           </span>
           <button
             type="button"
             onClick={() => applyNewGridWithDiff(simulateDemoNewBooking(grid))}
-            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[15px] font-semibold text-white hover:bg-emerald-700"
+            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
           >
             + Simulate New Booking (Blank Seat)
           </button>
           <button
             type="button"
             onClick={() => applyNewGridWithDiff(simulateDemoUpdateSeat8(grid))}
-            className="rounded-lg bg-sky-600 px-2.5 py-1 text-[15px] font-semibold text-white hover:bg-sky-700"
+            className="rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
           >
             ✎ Update Seat 8 Note
           </button>
           <button
             type="button"
             onClick={() => applyNewGridWithDiff(simulateDemoCancelSeat6(grid))}
-            className="rounded-lg bg-amber-600 px-2.5 py-1 text-[15px] font-semibold text-white hover:bg-amber-700"
+            className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
           >
             ⚠ Cancel Seat 6
           </button>
@@ -2159,7 +2159,7 @@ export function BoardingWorkspace({
               setLiveToast("Demo seats reset.");
               setGrid(createDemoBoardingGrid());
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[15px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             ↺ Reset Demo Seats
           </button>
@@ -2175,7 +2175,7 @@ export function BoardingWorkspace({
               setTimeHint("");
               void fetchLiveGrid({ nextOriginId: next, nextTripId: null, nextTimeHint: "" });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-medium dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
           >
             {BOOKMEBUS_LOCATIONS.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -2201,7 +2201,7 @@ export function BoardingWorkspace({
               });
             }}
             title="Swap origin and destination"
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-bold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
           >
             ⇄
           </button>
@@ -2219,7 +2219,7 @@ export function BoardingWorkspace({
                 nextTimeHint: "",
               });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-medium dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
           >
             {BOOKMEBUS_LOCATIONS.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -2237,7 +2237,7 @@ export function BoardingWorkspace({
               setSelectedTripId(null);
               void fetchLiveGrid({ nextIsoDate: next, nextTripId: null });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-medium dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
           />
 
           {/* Trip Departure Pills */}
@@ -2257,7 +2257,7 @@ export function BoardingWorkspace({
                     });
                   }}
                   className={cn(
-                    "rounded-lg border px-2.5 py-1 text-[15px] font-semibold transition",
+                    "rounded-lg border px-2 py-1 text-xs font-semibold transition",
                     active
                       ? "border-blue-600 bg-blue-600 text-white"
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -2272,7 +2272,7 @@ export function BoardingWorkspace({
           <button
             type="button"
             onClick={() => setAutoLive((v) => !v)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[15px] font-semibold dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
           >
             {autoLive ? "Pause Live" : "Resume Live"}
           </button>
@@ -2281,7 +2281,7 @@ export function BoardingWorkspace({
             type="button"
             disabled={isLoadingGrid}
             onClick={() => void fetchLiveGrid()}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[15px] font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800"
           >
             {isLoadingGrid ? "Refreshing..." : "Refresh"}
           </button>
@@ -2294,7 +2294,7 @@ export function BoardingWorkspace({
     <>
       <span
         className={cn(
-          "rounded-full px-2.5 py-0.5 text-[14px] font-semibold",
+          "rounded-full px-2 py-0.5 text-[11px] font-semibold",
           demoMode
             ? "bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-200"
             : grid.authenticated
@@ -2310,7 +2310,7 @@ export function BoardingWorkspace({
               : "Live (Paused)"
             : "BookMeBus Offline"}
       </span>
-      <span className="text-[14px] text-slate-500 dark:text-slate-400">
+      <span className="text-[11px] text-slate-500 dark:text-slate-400">
         {syncStatus === "saving"
           ? "Saving..."
           : syncStatus === "offline"
@@ -2324,11 +2324,11 @@ export function BoardingWorkspace({
     <div
       className={cn(
         "space-y-3",
-        !embedded && "mx-auto max-w-[1680px] px-3 py-3 sm:px-5 sm:py-4"
+        !embedded && "mx-auto max-w-[1440px] px-3 py-3 sm:px-5 sm:py-4"
       )}
     >
       {liveToast && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[15px] font-semibold text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
           <span>{liveToast}</span>
           <button
             type="button"
@@ -2341,7 +2341,7 @@ export function BoardingWorkspace({
       )}
 
       {!demoMode && !grid.authenticated && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200">
           <span>
             {grid.message || "BookMeBus session is not connected on this device."} Connect your
             BookMeBus account for live departures, or use the 03:30 PM Demo Simulator.
@@ -2366,11 +2366,11 @@ export function BoardingWorkspace({
       )}
 
       {!demoMode && grid.authenticated && isLoadingGrid && grid.cells.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-[18px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
           Loading live BookMeBus departure grid...
         </div>
       ) : !demoMode && grid.authenticated && grid.cells.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-[18px] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
           {grid.message ||
             `No departure grid found for ${grid.originName} → ${grid.destinationName} on ${grid.bookmebusDate}.`}
         </div>
@@ -2410,24 +2410,24 @@ export function BoardingWorkspace({
                 <button
                   type="button"
                   onClick={onCloseEmbedded}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   ← Back to Booking Input
                 </button>
               )}
-              <h2 className="text-[18px] font-bold tracking-tight sm:text-[20px]">
+              <h2 className="text-sm font-bold tracking-tight sm:text-base">
                 Live Passenger Boarding Sheet
               </h2>
               {statusBadges}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[15px] dark:border-slate-700 dark:bg-slate-800">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
                   className={cn(
-                    "rounded-md px-2.5 py-1 font-semibold transition",
+                    "rounded-md px-2 py-1 font-semibold transition",
                     viewMode === "grid"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2439,7 +2439,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("bmb")}
                   className={cn(
-                    "rounded-md px-2.5 py-1 font-semibold transition",
+                    "rounded-md px-2 py-1 font-semibold transition",
                     viewMode === "bmb"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2451,7 +2451,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("table")}
                   className={cn(
-                    "rounded-md px-2.5 py-1 font-semibold transition",
+                    "rounded-md px-2 py-1 font-semibold transition",
                     viewMode === "table"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2466,7 +2466,7 @@ export function BoardingWorkspace({
                 disabled={grid.cells.length === 0}
                 onClick={handlePrintDepartureList}
                 title="Print A4 Departure List (BookMeBus Format)"
-                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[15px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
               >
                 🖨 Print A4
               </button>
@@ -2484,7 +2484,7 @@ export function BoardingWorkspace({
                     })
                   }
                   title="Announce this departure in Khmer & English on lobby speaker"
-                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-[15px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
                 >
                   🔊 Announce
                 </button>
@@ -2494,7 +2494,7 @@ export function BoardingWorkspace({
                 type="button"
                 onClick={() => handleSwitchMode(!demoMode)}
                 className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-[15px] font-semibold transition",
+                  "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
                   demoMode
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
                     : "border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200"
@@ -2507,14 +2507,14 @@ export function BoardingWorkspace({
                 href={grid.departureListUrl || grid.sellTicketsUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
               >
                 Original BMB ↗
               </a>
 
               <Link
                 href={fullscreenHref}
-                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[15px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300"
               >
                 Fullscreen Tablet ↗
               </Link>
@@ -2524,27 +2524,27 @@ export function BoardingWorkspace({
         </div>
       ) : (
         <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5">
+          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5">
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href="/"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 ← KS AI
               </Link>
-              <h1 className="text-[18px] font-bold tracking-tight sm:text-[20px]">
+              <h1 className="text-sm font-bold tracking-tight sm:text-base">
                 Live Tablet Boarding Sheet
               </h1>
               {statusBadges}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[15px] dark:border-slate-700 dark:bg-slate-800">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
                   className={cn(
-                    "rounded-md px-2.5 py-1 font-semibold transition",
+                    "rounded-md px-2 py-1 font-semibold transition",
                     viewMode === "grid"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2556,7 +2556,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("bmb")}
                   className={cn(
-                    "rounded-md px-2.5 py-1 font-semibold transition",
+                    "rounded-md px-2 py-1 font-semibold transition",
                     viewMode === "bmb"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2568,7 +2568,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("table")}
                   className={cn(
-                    "rounded-md px-2.5 py-1 font-semibold transition",
+                    "rounded-md px-2 py-1 font-semibold transition",
                     viewMode === "table"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2583,7 +2583,7 @@ export function BoardingWorkspace({
                 disabled={grid.cells.length === 0}
                 onClick={handlePrintDepartureList}
                 title="Print A4 Departure List (BookMeBus Format)"
-                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[15px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
               >
                 🖨 Print A4
               </button>
@@ -2601,7 +2601,7 @@ export function BoardingWorkspace({
                     })
                   }
                   title="Announce this departure in Khmer & English on lobby speaker"
-                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-[15px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
                 >
                   🔊 Announce
                 </button>
@@ -2611,7 +2611,7 @@ export function BoardingWorkspace({
                 type="button"
                 onClick={() => handleSwitchMode(!demoMode)}
                 className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-[15px] font-semibold transition",
+                  "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
                   demoMode
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
                     : "border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200"
@@ -2624,7 +2624,7 @@ export function BoardingWorkspace({
                 href={grid.departureListUrl || grid.sellTicketsUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
               >
                 Original BMB ↗
               </a>
@@ -2632,7 +2632,7 @@ export function BoardingWorkspace({
               <button
                 type="button"
                 onClick={openLogin}
-                className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-[15px] font-semibold text-white hover:bg-amber-700"
+                className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
               >
                 {authStatus.hasSavedSession ? "BookMeBus Switch" : "BookMeBus Login"}
               </button>
