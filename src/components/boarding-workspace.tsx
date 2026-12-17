@@ -1584,9 +1584,9 @@ function BoardingSheetSurface({
                         )}
                       >
                         <SteeringWheelIcon />
-                        <span className="text-[18px] font-bold tracking-wide">តៃកុងឡាន</span>
+                        <span className="text-[17px] font-bold tracking-wide">តៃកុងឡាន</span>
                         {(effectiveDriver || effectivePlate) && (
-                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-3 py-1 text-[15.5px] font-medium text-sky-800 dark:bg-sky-400/10 dark:text-sky-200">
+                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-3 py-1 text-[14.5px] font-medium text-sky-800 dark:bg-sky-400/10 dark:text-sky-200">
                             {[effectiveDriver, effectivePlate].filter(Boolean).join(" • ")}
                           </span>
                         )}
@@ -1603,7 +1603,7 @@ function BoardingSheetSurface({
                       )}
                     >
                       {slot.rowSpan > 1 && <WalkingCorridorIcon />}
-                      <span className="text-[18px] font-bold tracking-wide">
+                      <span className="text-[17px] font-bold tracking-wide">
                         {slot.isDoorway ? "ទ្វារ • ផ្លូវដើរ" : "ផ្លូវដើរ"}
                       </span>
                     </div>
@@ -1637,17 +1637,17 @@ function BoardingSheetSurface({
                               : "border-slate-300 bg-white"
                     )}
                   >
-                    <div className="flex flex-1 select-text flex-col p-3 text-[15.5px] leading-snug">
+                    <div className="flex flex-1 select-text flex-col p-3 text-[14.5px] leading-snug">
                       {/* Card Header */}
                       <div className="mb-1.5 flex items-start justify-between gap-1.5 border-b border-slate-100 pb-1.5">
                         <div className="flex min-w-0 flex-wrap items-center gap-1">
-                          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-2 text-[14px] font-bold text-white">
+                          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-2 text-[13px] font-bold text-white">
                             {seat.label}
                           </span>
                           {seat.status !== "blank" && seat.channelBadge && (
                             <span
                               className={cn(
-                                "rounded px-1.5 py-0.5 text-[13px] font-semibold text-white",
+                                "rounded px-1.5 py-0.5 text-[12px] font-semibold text-white",
                                 seat.channelBadge === "Agency"
                                   ? "bg-indigo-600"
                                   : seat.channelBadge === "Online"
@@ -1659,7 +1659,7 @@ function BoardingSheetSurface({
                             </span>
                           )}
                           {seat.reservationBadgeCode && (
-                            <span className="break-all font-mono text-[14px] font-bold text-slate-800">
+                            <span className="break-all font-mono text-[13px] font-bold text-slate-800">
                               {seat.reservationBadgeCode}
                             </span>
                           )}
@@ -1670,7 +1670,7 @@ function BoardingSheetSurface({
                           onClick={() => handleToggleCheckedSeat(seat.label)}
                           title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
                           className={cn(
-                            "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[15.5px] font-bold transition",
+                            "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[14.5px] font-bold transition",
                             isChecked
                               ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                               : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
@@ -1684,7 +1684,7 @@ function BoardingSheetSurface({
                       {alert && (
                         <div
                           className={cn(
-                            "relative z-20 mb-1 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[13px] font-bold",
+                            "relative z-20 mb-1 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[12px] font-bold",
                             alert.kind === "new_booking"
                               ? "bg-emerald-100 text-emerald-900"
                               : alert.kind === "seat_changed"
@@ -1700,7 +1700,7 @@ function BoardingSheetSurface({
                             type="button"
                             onClick={() => onDismissAlert(seat.label)}
                             aria-label="Dismiss seat alert"
-                            className="shrink-0 rounded px-1 text-[13px] hover:bg-black/10"
+                            className="shrink-0 rounded px-1 text-[12px] hover:bg-black/10"
                           >
                             ×
                           </button>
@@ -1710,10 +1710,10 @@ function BoardingSheetSurface({
                       {/* Seat Body */}
                       {seat.status === "blank" ? (
                         <div className="flex flex-1 flex-col items-center justify-center text-center">
-                          <span className="text-[18px] font-bold tracking-widest text-slate-400">
+                          <span className="text-[17px] font-bold tracking-widest text-slate-400">
                             BLANK
                           </span>
-                          <span className="mt-1 text-[13px] text-slate-400">
+                          <span className="mt-1 text-[12px] text-slate-400">
                             Available seat
                           </span>
                         </div>
@@ -1725,14 +1725,14 @@ function BoardingSheetSurface({
                                 {seat.passengerName || "Passenger"}
                               </span>
                               {phones && (
-                                <span className="font-mono text-[14px] font-semibold text-slate-700">
+                                <span className="font-mono text-[13px] font-semibold text-slate-700">
                                   {phones}
                                 </span>
                               )}
                             </div>
 
                             {(seat.relatedSeats || seat.referenceCode) && (
-                              <div className="text-[13px] text-slate-500">
+                              <div className="text-[12px] text-slate-500">
                                 {[
                                   seat.relatedSeats ? `Seats: ${seat.relatedSeats}` : "",
                                   seat.referenceCode ? `Ref: ${seat.referenceCode}` : "",
@@ -1743,20 +1743,20 @@ function BoardingSheetSurface({
                             )}
 
                             {seat.email && (
-                              <div className="break-all text-[13px] text-slate-500">
+                              <div className="break-all text-[12px] text-slate-500">
                                 ✉ {seat.email}
                               </div>
                             )}
 
                             {(seat.issuer || seat.createdAt) && (
-                              <div className="text-[13px] text-slate-500">
+                              <div className="text-[12px] text-slate-500">
                                 <span className="italic">Issued:</span>{" "}
                                 {[seat.issuer, seat.createdAt].filter(Boolean).join(" • ")}
                               </div>
                             )}
 
                             {seat.ticketType && (
-                              <div className="text-[13.5px] text-slate-700">
+                              <div className="text-[12.5px] text-slate-700">
                                 <span className="italic text-slate-500">Type:</span>{" "}
                                 <strong className="font-bold text-slate-900">
                                   {seat.ticketType}
@@ -1766,7 +1766,7 @@ function BoardingSheetSurface({
                             )}
 
                             {(pickupText || seat.isRequestPickup) && (
-                              <div className="mt-1 rounded bg-sky-50 px-2 py-1 text-[14px] font-semibold leading-snug text-sky-900">
+                              <div className="mt-1 rounded bg-sky-50 px-2 py-1 text-[13px] font-semibold leading-snug text-sky-900">
                                 📍 {pickupText || "Pickup requested"}
                               </div>
                             )}
@@ -1777,21 +1777,21 @@ function BoardingSheetSurface({
                                   fontFamily:
                                     '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif',
                                 }}
-                                className="mt-1 whitespace-pre-wrap break-words rounded bg-amber-50 px-2 py-1.5 text-[15px] font-normal leading-relaxed text-slate-950"
+                                className="mt-1 whitespace-pre-wrap break-words rounded bg-amber-50 px-2 py-1.5 text-[14px] font-normal leading-relaxed text-slate-950"
                               >
                                 {seat.description}
                               </div>
                             )}
                           </div>
 
-                          <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-1.5 text-[13px]">
+                          <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-1.5 text-[12px]">
                             <span className="text-slate-500">
                               {seat.direction || `${grid.originName} - ${grid.destinationName}`}
                             </span>
                             <span className="flex items-center gap-1.5">
                               <span
                                 className={cn(
-                                  "rounded px-2 py-0.5 text-[13px] font-extrabold uppercase tracking-wide",
+                                  "rounded px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-wide",
                                   seat.status === "paid"
                                     ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
                                     : seat.status === "on_hold"
