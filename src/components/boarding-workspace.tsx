@@ -614,7 +614,7 @@ function BmbUserIcon() {
       viewBox="0 0 16 16"
       fill="currentColor"
       aria-hidden="true"
-      className="h-3.5 w-3.5 shrink-0 text-[#333333]"
+      className="h-[18px] w-[18px] shrink-0 text-[#333333]"
     >
       <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-5 6a5 5 0 0 1 10 0H3Z" />
     </svg>
@@ -627,7 +627,7 @@ function BmbPhoneIcon() {
       viewBox="0 0 16 16"
       fill="currentColor"
       aria-hidden="true"
-      className="h-3 w-3 shrink-0 text-[#333333]"
+      className="h-4 w-4 shrink-0 text-[#333333]"
     >
       <path d="M3.654 1.328a.678.678 0 0 0-1.015-.063L1.605 2.3c-.483.484-.661 1.169-.45 1.77a17.568 17.568 0 0 0 4.168 6.608 17.569 17.569 0 0 0 6.608 4.168c.601.211 1.286.033 1.77-.45l1.034-1.034a.678.678 0 0 0-.063-1.015l-2.307-1.794a.678.678 0 0 0-.58-.122l-2.19.547a1.745 1.745 0 0 1-1.657-.459L5.482 8.062a1.745 1.745 0 0 1-.46-1.657l.548-2.19a.678.678 0 0 0-.122-.58L3.654 1.328Z" />
     </svg>
@@ -636,7 +636,7 @@ function BmbPhoneIcon() {
 
 function BmbGridIcon() {
   return (
-    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-[18px] w-[18px]">
       <path d="M1.5 2A.5.5 0 0 1 2 1.5h4a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5H2a.5.5 0 0 1-.5-.5V2Zm8 0A.5.5 0 0 1 10 1.5h4a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5h-4a.5.5 0 0 1-.5-.5V2Zm-8 8A.5.5 0 0 1 2 9.5h4a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5H2a.5.5 0 0 1-.5-.5v-4Zm8 0a.5.5 0 0 1 .5-.5h4a.5.5 0 0 1 .5.5v4a.5.5 0 0 1-.5.5h-4a.5.5 0 0 1-.5-.5v-4Z" />
     </svg>
   );
@@ -644,7 +644,7 @@ function BmbGridIcon() {
 
 function BmbListIcon() {
   return (
-    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
+    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" className="h-[18px] w-[18px]">
       <path
         fillRule="evenodd"
         d="M2 3.5a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Zm3 0A.5.5 0 0 1 5.5 3h9a.5.5 0 0 1 0 1h-9a.5.5 0 0 1-.5-.5ZM2 8a.75.75 0 1 1 1.5 0A.75.75 0 0 1 2 8Zm3 0a.5.5 0 0 1 .5-.5h9a.5.5 0 0 1 0 1h-9A.5.5 0 0 1 5 8Zm-3 4.5a.75.75 0 1 1 1.5 0 .75.75 0 0 1-1.5 0Zm3 0a.5.5 0 0 1 .5-.5h9a.5.5 0 0 1 0 1h-9a.5.5 0 0 1-.5-.5Z"
@@ -661,7 +661,7 @@ function SteeringWheelIcon() {
       stroke="currentColor"
       strokeWidth={1.9}
       aria-hidden="true"
-      className="h-7 w-7 shrink-0"
+      className="h-9 w-9 shrink-0"
     >
       <circle cx="12" cy="12" r="9" />
       <circle cx="12" cy="12" r="2.2" />
@@ -678,7 +678,7 @@ function WalkingCorridorIcon() {
       stroke="currentColor"
       strokeWidth={1.9}
       aria-hidden="true"
-      className="h-6 w-6 shrink-0"
+      className="h-8 w-8 shrink-0"
     >
       <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m0 0-3-3m3 3 3-3M12 4l-3 3m3-3 3 3" />
     </svg>
@@ -931,17 +931,17 @@ function BoardingSheetSurface({
       <div className="rounded-lg border border-[#d6d6d6] bg-white p-4 text-[#333333] shadow-sm sm:p-6">
         {/* BookMeBus Centered Departure Header */}
         <div className="text-center">
-          <div className="text-[19px] font-normal text-[#333333]">
+          <div className="text-[25px] font-normal text-[#333333]">
             {grid.originName} - {grid.destinationName}
           </div>
-          <div className="mt-3 text-[13.5px] text-[#333333]">
+          <div className="mt-3 text-[17.5px] text-[#333333]">
             Plate Number: <strong className="font-bold">{effectivePlate || "—"}</strong>
           </div>
-          <div className="mt-1.5 text-[13.5px] text-[#333333]">
+          <div className="mt-1.5 text-[17.5px] text-[#333333]">
             Driver: <strong className="font-bold">{effectiveDriver || "—"}</strong>
           </div>
           {annotations.cashOrTripNote?.trim() && (
-            <div className="mt-1 text-[13px] text-[#333333]">
+            <div className="mt-1 text-[17px] text-[#333333]">
               Remark: <strong className="font-bold">{annotations.cashOrTripNote.trim()}</strong>
             </div>
           )}
@@ -949,7 +949,7 @@ function BoardingSheetSurface({
 
         {/* Synced Inputs & Live Tallies (Always Shown) */}
         <div className="mt-3 rounded border border-[#dddddd] bg-[#f9f9f9] p-3">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[15.5px]">
             <span className="font-semibold text-[#555555]">
               {grid.bookmebusDate} • Quick Overrides (Synced &amp; Printed)
             </span>
@@ -976,7 +976,7 @@ function BoardingSheetSurface({
 
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#555555]">
+              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
                 Vehicle Plate No. (Override &amp; Voice)
               </label>
               <input
@@ -984,11 +984,11 @@ function BoardingSheetSurface({
                 value={annotations.plateOverride ?? ""}
                 onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
                 placeholder={grid.plateNumber || "e.g. 2AK-4062"}
-                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-[#333333] focus:border-[#337ab7] focus:outline-none"
+                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 font-mono text-[15.5px] font-semibold uppercase text-[#333333] focus:border-[#337ab7] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#555555]">
+              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
                 Driver Name &amp; Phone (Override)
               </label>
               <input
@@ -996,11 +996,11 @@ function BoardingSheetSurface({
                 value={annotations.driverNote ?? ""}
                 onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
                 placeholder={grid.driverSummary || "e.g. បងម៉ាប់ (070213231)"}
-                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-xs font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
+                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-[15.5px] font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[#555555]">
+              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
                 Trip / Cash Remark (Printed)
               </label>
               <input
@@ -1008,7 +1008,7 @@ function BoardingSheetSurface({
                 value={annotations.cashOrTripNote ?? ""}
                 onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
                 placeholder="Optional gate / cash note..."
-                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-xs font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
+                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-[15.5px] font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
               />
             </div>
           </div>
@@ -1039,14 +1039,14 @@ function BoardingSheetSurface({
         {/* Bus station + VIP VAN + Departure Time Bar */}
         <div className="mt-2 flex flex-wrap items-end justify-between gap-2">
           <div>
-            <div className="text-[13px] text-[#333333]">
-              Bus station: <strong className="text-[17px] font-bold">{grid.originName}</strong>
+            <div className="text-[17px] text-[#333333]">
+              Bus station: <strong className="text-[22px] font-bold">{grid.originName}</strong>
             </div>
-            <div className="mt-1.5 inline-block bg-[#337ab7] px-3 py-1.5 text-[13px] font-medium uppercase text-white">
+            <div className="mt-1.5 inline-block bg-[#337ab7] px-3 py-1.5 text-[17px] font-medium uppercase text-white">
               {grid.vehicleType || "VIP VAN"}
             </div>
           </div>
-          <div className="pb-1 text-[22px] font-bold leading-none text-[#333333]">
+          <div className="pb-1 text-[28px] font-bold leading-none text-[#333333]">
             {grid.selectedTrip?.departureTime ?? "—"}
           </div>
         </div>
@@ -1060,7 +1060,7 @@ function BoardingSheetSurface({
                   return (
                     <div
                       key={`empty-${rowIndex}-${colIndex}`}
-                      className="hidden min-h-[195px] border-r border-b border-[#dddddd] bg-[#f5f5f5] lg:block"
+                      className="hidden min-h-[245px] border-r border-b border-[#dddddd] bg-[#f5f5f5] lg:block"
                     />
                   );
                 }
@@ -1085,7 +1085,7 @@ function BoardingSheetSurface({
                   <div
                     key={cellKey}
                     className={cn(
-                      "relative flex min-h-[195px] select-text flex-col border-r border-b border-[#dddddd] p-2.5 text-[12.5px] leading-[1.45] text-[#333333]",
+                      "relative flex min-h-[245px] select-text flex-col border-r border-b border-[#dddddd] p-3 text-[16px] leading-[1.45] text-[#333333]",
                       isChecked ? "bg-[#f0fdf4]" : "bg-white",
                       alert?.kind === "new_booking"
                         ? "ring-2 ring-inset ring-emerald-500"
@@ -1099,16 +1099,16 @@ function BoardingSheetSurface({
                     {/* Cell Top Bar */}
                     <div className="mb-1.5 flex items-center justify-between gap-1 border-b border-[#eeeeee] pb-1.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        <span className="inline-flex min-w-[20px] items-center justify-center rounded-[3px] bg-[#337ab7] px-1.5 py-0.5 text-[11px] font-bold leading-none text-white">
+                        <span className="inline-flex min-w-[26px] items-center justify-center rounded-[3px] bg-[#337ab7] px-2 py-0.5 text-[14px] font-bold leading-none text-white">
                           {seat.label}
                         </span>
                         {seat.status !== "blank" && seat.bmbLegBadge && (
-                          <span className="inline-flex items-center rounded-[3px] bg-[#5bc0de] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                          <span className="inline-flex items-center rounded-[3px] bg-[#5bc0de] px-2 py-0.5 text-[14px] font-semibold leading-none text-white">
                             {seat.bmbLegBadge}
                           </span>
                         )}
                         {seat.status !== "blank" && showPickupBadge && (
-                          <span className="inline-flex items-center rounded-[3px] bg-[#5bc0de] px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                          <span className="inline-flex items-center rounded-[3px] bg-[#5bc0de] px-2 py-0.5 text-[14px] font-semibold leading-none text-white">
                             Pickup
                           </span>
                         )}
@@ -1121,13 +1121,13 @@ function BoardingSheetSurface({
                               href={seat.reservationUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-[12.5px] font-bold text-[#333333] hover:text-[#337ab7] hover:underline"
+                              className="text-[16px] font-bold text-[#333333] hover:text-[#337ab7] hover:underline"
                               title="Open reservation on BookMeBus"
                             >
                               {seat.reservationBadgeCode}
                             </a>
                           ) : (
-                            <span className="text-[12.5px] font-bold text-[#333333]">
+                            <span className="text-[16px] font-bold text-[#333333]">
                               {seat.reservationBadgeCode}
                             </span>
                           )
@@ -1138,7 +1138,7 @@ function BoardingSheetSurface({
                             onClick={() => handleToggleCheckedSeat(seat.label)}
                             title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
                             className={cn(
-                              "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[3px] border text-[11px] font-bold transition",
+                              "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border text-[14px] font-bold transition",
                               isChecked
                                 ? "border-[#16a34a] bg-[#16a34a] text-white"
                                 : "border-[#cccccc] bg-white text-[#cccccc] hover:border-[#16a34a] hover:text-[#16a34a]"
@@ -1154,7 +1154,7 @@ function BoardingSheetSurface({
                     {alert && (
                       <div
                         className={cn(
-                          "mb-1.5 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold",
+                          "mb-1.5 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[13px] font-bold",
                           alert.kind === "new_booking"
                             ? "bg-emerald-100 text-emerald-900"
                             : alert.kind === "seat_changed"
@@ -1170,7 +1170,7 @@ function BoardingSheetSurface({
                           type="button"
                           onClick={() => onDismissAlert(seat.label)}
                           aria-label="Dismiss seat alert"
-                          className="shrink-0 rounded px-1 text-[10px] hover:bg-black/10"
+                          className="shrink-0 rounded px-1 text-[13px] hover:bg-black/10"
                         >
                           ×
                         </button>
@@ -1179,9 +1179,9 @@ function BoardingSheetSurface({
 
                     {/* Seat Body */}
                     {seat.status === "blank" ? (
-                      <div className="flex flex-1 items-center justify-center text-[11px] text-[#dddddd] select-none" />
+                      <div className="flex flex-1 items-center justify-center text-[14px] text-[#dddddd] select-none" />
                     ) : (
-                      <div className="space-y-0.5 text-[12.5px] text-[#333333]">
+                      <div className="space-y-0.5 text-[16px] text-[#333333]">
                         <div className="flex items-center gap-1.5">
                           <BmbUserIcon />
                           <span>{seat.passengerName}</span>
@@ -1204,7 +1204,7 @@ function BoardingSheetSurface({
                         {seat.ticketType && (
                           <div>
                             <span className="italic text-[#777777]">Ticket type:</span>{" "}
-                            <span className="font-bold text-[#333333]">
+                            <span className="font-bold text-[#111111]">
                               {seat.ticketType}
                               {fareText ? ` (${fareText})` : ""}
                             </span>
@@ -1234,11 +1234,11 @@ function BoardingSheetSurface({
                           <div className="whitespace-pre-wrap break-words">
                             <span className="italic text-[#777777]">Description:</span>
                             {multilineDesc ? (
-                              <div className="font-bold text-[#333333]">{seat.description}</div>
+                              <div className="font-bold text-[#111111]">{seat.description}</div>
                             ) : (
                               <>
                                 {" "}
-                                <span className="font-bold text-[#333333]">{seat.description}</span>
+                                <span className="font-bold text-[#111111]">{seat.description}</span>
                               </>
                             )}
                           </div>
@@ -1253,10 +1253,10 @@ function BoardingSheetSurface({
                           <span className="italic text-[#777777]">Status:</span>{" "}
                           <span
                             className={cn(
-                              "font-bold",
+                              "font-extrabold",
                               seat.status === "on_hold"
-                                ? "rounded bg-amber-100 px-1 text-amber-900"
-                                : "text-[#333333]"
+                                ? "rounded bg-amber-100 px-1.5 text-amber-900"
+                                : "text-[#111111]"
                             )}
                           >
                             {seat.reservationStatusText || seat.status}
@@ -1278,44 +1278,44 @@ function BoardingSheetSurface({
     <div className="space-y-3">
       {/* Modern Tally Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-[15.5px]">
           <span className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1 font-bold text-white">
             {grid.vehicleType || "VIP VAN"}
           </span>
-          <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white">
+          <span className="font-mono text-[18px] font-extrabold text-slate-900 dark:text-white">
             {grid.selectedTrip?.departureTime ?? "—"}
           </span>
           <span className="text-slate-500 dark:text-slate-400">
             {grid.originName} → {grid.destinationName} ({grid.bookmebusDate})
           </span>
           {effectivePlate && (
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[14px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
               Plate: {effectivePlate}
             </span>
           )}
           {effectiveDriver && (
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[14px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
               Driver: {effectiveDriver}
             </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+        <div className="flex flex-wrap items-center gap-1.5 text-[15.5px]">
+          <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
             Booked: {bookedSeats.length}/{allSeats.length}
           </span>
-          <span className="rounded-md bg-emerald-50 px-2 py-1 font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+          <span className="rounded-md bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
             Paid: {paidCount}
           </span>
           {holdCount > 0 && (
-            <span className="rounded-md bg-amber-50 px-2 py-1 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+            <span className="rounded-md bg-amber-50 px-2.5 py-1 font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
               Hold: {holdCount}
             </span>
           )}
-          <span className="rounded-md bg-emerald-100 px-2 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200">
+          <span className="rounded-md bg-emerald-100 px-2.5 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200">
             Boarded ✓: {boardedCount}/{bookedSeats.length}
           </span>
-          <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          <span className="rounded-md bg-slate-100 px-2.5 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             Blank: {blankSeatsCount}
           </span>
         </div>
@@ -1324,7 +1324,7 @@ function BoardingSheetSurface({
       {/* Modern Printable Driver / Plate / Trip Remark Bar */}
       <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <label className="mb-1 block text-[14px] font-semibold text-slate-500 dark:text-slate-400">
             Vehicle Plate No. (Printed &amp; Voice)
           </label>
           <input
@@ -1332,11 +1332,11 @@ function BoardingSheetSurface({
             value={annotations.plateOverride ?? ""}
             onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
             placeholder={grid.plateNumber || "e.g. 2AK 57-01"}
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-[15.5px] font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <label className="mb-1 block text-[14px] font-semibold text-slate-500 dark:text-slate-400">
             Driver Name &amp; Phone (Printed)
           </label>
           <input
@@ -1344,11 +1344,11 @@ function BoardingSheetSurface({
             value={annotations.driverNote ?? ""}
             onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
             placeholder={grid.driverSummary || "e.g. បងសំបូរ 012 345 678"}
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[15.5px] font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+          <label className="mb-1 block text-[14px] font-semibold text-slate-500 dark:text-slate-400">
             Trip / Cash Remark (Printed)
           </label>
           <input
@@ -1356,7 +1356,7 @@ function BoardingSheetSurface({
             value={annotations.cashOrTripNote ?? ""}
             onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
             placeholder="Optional gate / cash note..."
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-[15.5px] font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           />
         </div>
       </div>
@@ -1365,8 +1365,8 @@ function BoardingSheetSurface({
       <div className="rounded-2xl border border-slate-300 bg-slate-100 p-2.5 shadow-inner sm:p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
         {viewMode === "table" ? (
           <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white text-slate-900 shadow-sm">
-            <table className="min-w-full border-collapse text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-600">
+            <table className="min-w-full border-collapse text-left text-[15.5px]">
+              <thead className="border-b border-slate-200 bg-slate-50 text-[14px] font-bold uppercase text-slate-600">
                 <tr>
                   <th className="px-2.5 py-2 text-center">Seat</th>
                   <th className="px-2.5 py-2">Ticket / Channel</th>
@@ -1407,17 +1407,17 @@ function BoardingSheetSurface({
                       )}
                     >
                       <td className="px-2.5 py-2 text-center align-top">
-                        <span className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-1.5 text-[11px] font-bold text-white">
+                        <span className="inline-flex h-7 min-w-7 items-center justify-center rounded bg-blue-600 px-2 text-[14px] font-bold text-white">
                           {seat.label}
                         </span>
                       </td>
 
                       {seat.status === "blank" ? (
                         <>
-                          <td colSpan={4} className="px-2.5 py-2.5 text-xs italic text-slate-400">
+                          <td colSpan={4} className="px-2.5 py-2.5 text-[15.5px] italic text-slate-400">
                             BLANK — Available seat
                             {alert && (
-                              <span className="ml-2 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold not-italic text-amber-900">
+                              <span className="ml-2 inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[13px] font-bold not-italic text-amber-900">
                                 {alert.label}
                                 {alert.detail ? ` • ${alert.detail}` : ""}
                               </span>
@@ -1433,7 +1433,7 @@ function BoardingSheetSurface({
                               {seat.channelBadge && (
                                 <span
                                   className={cn(
-                                    "rounded px-1.5 py-0.5 text-[10px] font-semibold text-white",
+                                    "rounded px-1.5 py-0.5 text-[13px] font-semibold text-white",
                                     seat.channelBadge === "Agency"
                                       ? "bg-indigo-600"
                                       : seat.channelBadge === "Online"
@@ -1445,7 +1445,7 @@ function BoardingSheetSurface({
                                 </span>
                               )}
                               {seat.reservationBadgeCode && (
-                                <span className="font-mono text-[11px] font-bold text-slate-800">
+                                <span className="font-mono text-[14px] font-bold text-slate-800">
                                   {seat.reservationBadgeCode}
                                 </span>
                               )}
@@ -1462,7 +1462,7 @@ function BoardingSheetSurface({
                               )}
                             </div>
                             {(seat.relatedSeats || seat.referenceCode) && (
-                              <div className="mt-0.5 text-[10px] text-slate-500">
+                              <div className="mt-0.5 text-[13px] text-slate-500">
                                 {[
                                   seat.relatedSeats ? `Seats: ${seat.relatedSeats}` : "",
                                   seat.referenceCode ? `Ref: ${seat.referenceCode}` : "",
@@ -1472,7 +1472,7 @@ function BoardingSheetSurface({
                               </div>
                             )}
                             {alert && (
-                              <div className="mt-1 inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                              <div className="mt-1 inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-[13px] font-bold text-emerald-900">
                                 <span>{alert.label}</span>
                                 <button
                                   type="button"
@@ -1490,24 +1490,24 @@ function BoardingSheetSurface({
                               {seat.passengerName || "Passenger"}
                             </div>
                             {phones && (
-                              <div className="font-mono text-[11px] font-semibold text-slate-700">
+                              <div className="font-mono text-[14px] font-semibold text-slate-700">
                                 {phones}
                               </div>
                             )}
                             {seat.email && (
-                              <div className="text-[10px] text-slate-500">✉ {seat.email}</div>
+                              <div className="text-[13px] text-slate-500">✉ {seat.email}</div>
                             )}
                           </td>
 
-                          <td className="px-2.5 py-2 align-top text-[11px]">
+                          <td className="px-2.5 py-2 align-top text-[14px]">
                             {seat.ticketType && (
-                              <div className="font-medium text-slate-700">
+                              <div className="font-bold text-slate-900">
                                 {seat.ticketType}
                                 {fareText ? ` (${fareText})` : ""}
                               </div>
                             )}
                             {(seat.issuer || seat.createdAt) && (
-                              <div className="text-[10px] text-slate-500">
+                              <div className="text-[13px] text-slate-500">
                                 {[seat.issuer, seat.createdAt].filter(Boolean).join(" • ")}
                               </div>
                             )}
@@ -1515,12 +1515,12 @@ function BoardingSheetSurface({
 
                           <td className="max-w-md px-2.5 py-2 align-top">
                             {(pickupText || seat.isRequestPickup) && (
-                              <div className="mb-1 rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-semibold text-sky-900">
+                              <div className="mb-1 rounded bg-sky-50 px-2 py-0.5 text-[14px] font-semibold text-sky-900">
                                 📍 {pickupText || "Pickup requested"}
                               </div>
                             )}
                             {seat.description && (
-                              <div className="whitespace-pre-wrap break-words rounded bg-amber-50 px-1.5 py-1 text-[11px] font-medium text-slate-900">
+                              <div className="whitespace-pre-wrap break-words rounded bg-amber-50 px-2 py-1 text-[14px] font-medium text-slate-900">
                                 {seat.description}
                               </div>
                             )}
@@ -1529,12 +1529,12 @@ function BoardingSheetSurface({
                           <td className="px-2.5 py-2 text-center align-top">
                             <span
                               className={cn(
-                                "inline-block rounded px-1.5 py-0.5 text-[10px] font-bold uppercase",
+                                "inline-block rounded px-2 py-0.5 text-[13px] font-extrabold uppercase",
                                 seat.status === "paid"
-                                  ? "bg-emerald-100 text-emerald-800"
+                                  ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
                                   : seat.status === "on_hold"
-                                    ? "bg-amber-100 text-amber-800"
-                                    : "bg-slate-200 text-slate-700"
+                                    ? "border border-amber-300 bg-amber-100 font-extrabold text-amber-900"
+                                    : "bg-slate-200 font-bold text-slate-700"
                               )}
                             >
                               {seat.reservationStatusText || seat.status}
@@ -1547,7 +1547,7 @@ function BoardingSheetSurface({
                               onClick={() => handleToggleCheckedSeat(seat.label)}
                               title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
                               className={cn(
-                                "inline-flex h-7 w-7 items-center justify-center rounded-md border text-xs font-bold transition",
+                                "inline-flex h-8 w-8 items-center justify-center rounded-md border text-[15.5px] font-bold transition",
                                 isChecked
                                   ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                                   : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
@@ -1579,14 +1579,14 @@ function BoardingSheetSurface({
                       <div
                         key={`empty-${rowIndex}-${colIndex}`}
                         className={cn(
-                          "hidden min-h-[210px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 text-center text-sky-900 lg:flex dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-200",
+                          "hidden min-h-[255px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 text-center text-sky-900 lg:flex dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-200",
                           LG_COL_SPAN_CLASS[slot.colSpan] ?? "lg:col-span-2"
                         )}
                       >
                         <SteeringWheelIcon />
-                        <span className="text-sm font-bold tracking-wide">តៃកុងឡាន</span>
+                        <span className="text-[18px] font-bold tracking-wide">តៃកុងឡាន</span>
                         {(effectiveDriver || effectivePlate) && (
-                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-400/10 dark:text-sky-200">
+                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-3 py-1 text-[15.5px] font-medium text-sky-800 dark:bg-sky-400/10 dark:text-sky-200">
                             {[effectiveDriver, effectivePlate].filter(Boolean).join(" • ")}
                           </span>
                         )}
@@ -1597,13 +1597,13 @@ function BoardingSheetSurface({
                     <div
                       key={`empty-${rowIndex}-${colIndex}`}
                       className={cn(
-                        "hidden min-h-[210px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/[0.06] px-3 text-center text-emerald-800 lg:flex dark:border-emerald-400/35 dark:bg-emerald-400/[0.07] dark:text-emerald-300",
+                        "hidden min-h-[255px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/[0.06] px-3 text-center text-emerald-800 lg:flex dark:border-emerald-400/35 dark:bg-emerald-400/[0.07] dark:text-emerald-300",
                         LG_COL_SPAN_CLASS[slot.colSpan] ?? "lg:col-span-1",
                         LG_ROW_SPAN_CLASS[slot.rowSpan] ?? "lg:row-span-1"
                       )}
                     >
                       {slot.rowSpan > 1 && <WalkingCorridorIcon />}
-                      <span className="text-sm font-bold tracking-wide">
+                      <span className="text-[18px] font-bold tracking-wide">
                         {slot.isDoorway ? "ទ្វារ • ផ្លូវដើរ" : "ផ្លូវដើរ"}
                       </span>
                     </div>
@@ -1625,7 +1625,7 @@ function BoardingSheetSurface({
                   <div
                     key={cellKey}
                     className={cn(
-                      "relative flex min-h-[210px] flex-col rounded-xl border text-slate-900 shadow-sm transition-shadow",
+                      "relative flex min-h-[255px] flex-col rounded-xl border text-slate-900 shadow-sm transition-shadow",
                       alert?.kind === "new_booking"
                         ? "border-emerald-500 bg-white ring-2 ring-emerald-400/70"
                         : alert?.kind === "seat_changed"
@@ -1637,17 +1637,17 @@ function BoardingSheetSurface({
                               : "border-slate-300 bg-white"
                     )}
                   >
-                    <div className="flex flex-1 select-text flex-col p-2.5 text-[12px] leading-snug">
+                    <div className="flex flex-1 select-text flex-col p-3 text-[15.5px] leading-snug">
                       {/* Card Header */}
                       <div className="mb-1.5 flex items-start justify-between gap-1.5 border-b border-slate-100 pb-1.5">
                         <div className="flex min-w-0 flex-wrap items-center gap-1">
-                          <span className="inline-flex h-5 min-w-5 items-center justify-center rounded bg-blue-600 px-1.5 text-[11px] font-bold text-white">
+                          <span className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-2 text-[14px] font-bold text-white">
                             {seat.label}
                           </span>
                           {seat.status !== "blank" && seat.channelBadge && (
                             <span
                               className={cn(
-                                "rounded px-1.5 py-0.5 text-[10px] font-semibold text-white",
+                                "rounded px-1.5 py-0.5 text-[13px] font-semibold text-white",
                                 seat.channelBadge === "Agency"
                                   ? "bg-indigo-600"
                                   : seat.channelBadge === "Online"
@@ -1659,7 +1659,7 @@ function BoardingSheetSurface({
                             </span>
                           )}
                           {seat.reservationBadgeCode && (
-                            <span className="break-all font-mono text-[11px] font-bold text-slate-800">
+                            <span className="break-all font-mono text-[14px] font-bold text-slate-800">
                               {seat.reservationBadgeCode}
                             </span>
                           )}
@@ -1670,7 +1670,7 @@ function BoardingSheetSurface({
                           onClick={() => handleToggleCheckedSeat(seat.label)}
                           title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
                           className={cn(
-                            "relative z-20 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border text-xs font-bold transition",
+                            "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[15.5px] font-bold transition",
                             isChecked
                               ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                               : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
@@ -1684,7 +1684,7 @@ function BoardingSheetSurface({
                       {alert && (
                         <div
                           className={cn(
-                            "relative z-20 mb-1 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold",
+                            "relative z-20 mb-1 flex items-center justify-between gap-1 rounded px-1.5 py-0.5 text-[13px] font-bold",
                             alert.kind === "new_booking"
                               ? "bg-emerald-100 text-emerald-900"
                               : alert.kind === "seat_changed"
@@ -1700,7 +1700,7 @@ function BoardingSheetSurface({
                             type="button"
                             onClick={() => onDismissAlert(seat.label)}
                             aria-label="Dismiss seat alert"
-                            className="shrink-0 rounded px-1 text-[10px] hover:bg-black/10"
+                            className="shrink-0 rounded px-1 text-[13px] hover:bg-black/10"
                           >
                             ×
                           </button>
@@ -1710,10 +1710,10 @@ function BoardingSheetSurface({
                       {/* Seat Body */}
                       {seat.status === "blank" ? (
                         <div className="flex flex-1 flex-col items-center justify-center text-center">
-                          <span className="text-sm font-bold tracking-widest text-slate-400">
+                          <span className="text-[18px] font-bold tracking-widest text-slate-400">
                             BLANK
                           </span>
-                          <span className="mt-1 text-[10px] text-slate-400">
+                          <span className="mt-1 text-[13px] text-slate-400">
                             Available seat
                           </span>
                         </div>
@@ -1725,14 +1725,14 @@ function BoardingSheetSurface({
                                 {seat.passengerName || "Passenger"}
                               </span>
                               {phones && (
-                                <span className="font-mono text-[11px] font-semibold text-slate-700">
+                                <span className="font-mono text-[14px] font-semibold text-slate-700">
                                   {phones}
                                 </span>
                               )}
                             </div>
 
                             {(seat.relatedSeats || seat.referenceCode) && (
-                              <div className="text-[10px] text-slate-500">
+                              <div className="text-[13px] text-slate-500">
                                 {[
                                   seat.relatedSeats ? `Seats: ${seat.relatedSeats}` : "",
                                   seat.referenceCode ? `Ref: ${seat.referenceCode}` : "",
@@ -1743,52 +1743,60 @@ function BoardingSheetSurface({
                             )}
 
                             {seat.email && (
-                              <div className="break-all text-[10px] text-slate-500">
+                              <div className="break-all text-[13px] text-slate-500">
                                 ✉ {seat.email}
                               </div>
                             )}
 
                             {(seat.issuer || seat.createdAt) && (
-                              <div className="text-[10px] text-slate-500">
+                              <div className="text-[13px] text-slate-500">
                                 <span className="italic">Issued:</span>{" "}
                                 {[seat.issuer, seat.createdAt].filter(Boolean).join(" • ")}
                               </div>
                             )}
 
                             {seat.ticketType && (
-                              <div className="text-[10px] text-slate-600">
+                              <div className="text-[13.5px] text-slate-700">
                                 <span className="italic text-slate-500">Type:</span>{" "}
-                                {seat.ticketType}
-                                {fareText ? ` • ${fareText}` : ""}
+                                <strong className="font-bold text-slate-900">
+                                  {seat.ticketType}
+                                  {fareText ? ` • ${fareText}` : ""}
+                                </strong>
                               </div>
                             )}
 
                             {(pickupText || seat.isRequestPickup) && (
-                              <div className="mt-1 rounded bg-sky-50 px-1.5 py-1 text-[11px] font-semibold leading-tight text-sky-900">
+                              <div className="mt-1 rounded bg-sky-50 px-2 py-1 text-[14px] font-semibold leading-snug text-sky-900">
                                 📍 {pickupText || "Pickup requested"}
                               </div>
                             )}
 
                             {seat.description && (
-                              <div className="mt-1 whitespace-pre-wrap break-words rounded bg-amber-50 px-1.5 py-1 text-[11px] font-medium leading-tight text-slate-900">
+                              <div
+                                style={{
+                                  fontFamily:
+                                    '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif',
+                                }}
+                                className="mt-1 whitespace-pre-wrap break-words rounded bg-amber-50 px-2 py-1.5 text-[15px] font-normal leading-relaxed text-slate-950"
+                              >
                                 {seat.description}
                               </div>
                             )}
                           </div>
 
-                          <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-1 text-[10px]">
+                          <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-1.5 text-[13px]">
                             <span className="text-slate-500">
                               {seat.direction || `${grid.originName} - ${grid.destinationName}`}
                             </span>
                             <span className="flex items-center gap-1.5">
                               <span
                                 className={cn(
-                                  "rounded px-1.5 py-0.5 font-bold uppercase",
+                                  "rounded px-2 py-0.5 text-[13px] font-extrabold uppercase tracking-wide",
                                   seat.status === "paid"
-                                    ? "bg-emerald-100 text-emerald-800"
+                                    ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
                                     : seat.status === "on_hold"
-                                      ? "bg-amber-100 text-amber-800"
-                                      : "bg-slate-200 text-slate-700"
+                                      ? "border border-amber-300 bg-amber-100 font-extrabold text-amber-900"
+                                      : "bg-slate-200 font-bold text-slate-800"
                                 )}
                               >
                                 {seat.reservationStatusText || seat.status}
@@ -2115,32 +2123,32 @@ export function BoardingWorkspace({
     <div
       className={cn(
         "flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 dark:border-slate-800/80",
-        !embedded && "mx-auto max-w-[1440px] sm:px-5"
+        !embedded && "mx-auto max-w-[1680px] sm:px-5"
       )}
     >
       {demoMode ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <span className="text-[15px] font-semibold text-slate-600 dark:text-slate-300">
             Test Live Updates:
           </span>
           <button
             type="button"
             onClick={() => applyNewGridWithDiff(simulateDemoNewBooking(grid))}
-            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
+            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[15px] font-semibold text-white hover:bg-emerald-700"
           >
             + Simulate New Booking (Blank Seat)
           </button>
           <button
             type="button"
             onClick={() => applyNewGridWithDiff(simulateDemoUpdateSeat8(grid))}
-            className="rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
+            className="rounded-lg bg-sky-600 px-2.5 py-1 text-[15px] font-semibold text-white hover:bg-sky-700"
           >
             ✎ Update Seat 8 Note
           </button>
           <button
             type="button"
             onClick={() => applyNewGridWithDiff(simulateDemoCancelSeat6(grid))}
-            className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
+            className="rounded-lg bg-amber-600 px-2.5 py-1 text-[15px] font-semibold text-white hover:bg-amber-700"
           >
             ⚠ Cancel Seat 6
           </button>
@@ -2151,7 +2159,7 @@ export function BoardingWorkspace({
               setLiveToast("Demo seats reset.");
               setGrid(createDemoBoardingGrid());
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[15px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             ↺ Reset Demo Seats
           </button>
@@ -2167,7 +2175,7 @@ export function BoardingWorkspace({
               setTimeHint("");
               void fetchLiveGrid({ nextOriginId: next, nextTripId: null, nextTimeHint: "" });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-medium dark:border-slate-700 dark:bg-slate-800"
           >
             {BOOKMEBUS_LOCATIONS.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -2193,7 +2201,7 @@ export function BoardingWorkspace({
               });
             }}
             title="Swap origin and destination"
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-bold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800"
           >
             ⇄
           </button>
@@ -2211,7 +2219,7 @@ export function BoardingWorkspace({
                 nextTimeHint: "",
               });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-medium dark:border-slate-700 dark:bg-slate-800"
           >
             {BOOKMEBUS_LOCATIONS.map((loc) => (
               <option key={loc.id} value={loc.id}>
@@ -2229,7 +2237,7 @@ export function BoardingWorkspace({
               setSelectedTripId(null);
               void fetchLiveGrid({ nextIsoDate: next, nextTripId: null });
             }}
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[15px] font-medium dark:border-slate-700 dark:bg-slate-800"
           />
 
           {/* Trip Departure Pills */}
@@ -2249,7 +2257,7 @@ export function BoardingWorkspace({
                     });
                   }}
                   className={cn(
-                    "rounded-lg border px-2 py-1 text-xs font-semibold transition",
+                    "rounded-lg border px-2.5 py-1 text-[15px] font-semibold transition",
                     active
                       ? "border-blue-600 bg-blue-600 text-white"
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -2264,7 +2272,7 @@ export function BoardingWorkspace({
           <button
             type="button"
             onClick={() => setAutoLive((v) => !v)}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[15px] font-semibold dark:border-slate-700 dark:bg-slate-800"
           >
             {autoLive ? "Pause Live" : "Resume Live"}
           </button>
@@ -2273,7 +2281,7 @@ export function BoardingWorkspace({
             type="button"
             disabled={isLoadingGrid}
             onClick={() => void fetchLiveGrid()}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[15px] font-semibold hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800"
           >
             {isLoadingGrid ? "Refreshing..." : "Refresh"}
           </button>
@@ -2286,7 +2294,7 @@ export function BoardingWorkspace({
     <>
       <span
         className={cn(
-          "rounded-full px-2 py-0.5 text-[11px] font-semibold",
+          "rounded-full px-2.5 py-0.5 text-[14px] font-semibold",
           demoMode
             ? "bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-200"
             : grid.authenticated
@@ -2302,7 +2310,7 @@ export function BoardingWorkspace({
               : "Live (Paused)"
             : "BookMeBus Offline"}
       </span>
-      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+      <span className="text-[14px] text-slate-500 dark:text-slate-400">
         {syncStatus === "saving"
           ? "Saving..."
           : syncStatus === "offline"
@@ -2316,11 +2324,11 @@ export function BoardingWorkspace({
     <div
       className={cn(
         "space-y-3",
-        !embedded && "mx-auto max-w-[1440px] px-3 py-3 sm:px-5 sm:py-4"
+        !embedded && "mx-auto max-w-[1680px] px-3 py-3 sm:px-5 sm:py-4"
       )}
     >
       {liveToast && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[15px] font-semibold text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200">
           <span>{liveToast}</span>
           <button
             type="button"
@@ -2333,7 +2341,7 @@ export function BoardingWorkspace({
       )}
 
       {!demoMode && !grid.authenticated && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[15px] text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200">
           <span>
             {grid.message || "BookMeBus session is not connected on this device."} Connect your
             BookMeBus account for live departures, or use the 03:30 PM Demo Simulator.
@@ -2358,11 +2366,11 @@ export function BoardingWorkspace({
       )}
 
       {!demoMode && grid.authenticated && isLoadingGrid && grid.cells.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+        <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-[18px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
           Loading live BookMeBus departure grid...
         </div>
       ) : !demoMode && grid.authenticated && grid.cells.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-[18px] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
           {grid.message ||
             `No departure grid found for ${grid.originName} → ${grid.destinationName} on ${grid.bookmebusDate}.`}
         </div>
@@ -2402,24 +2410,24 @@ export function BoardingWorkspace({
                 <button
                   type="button"
                   onClick={onCloseEmbedded}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   ← Back to Booking Input
                 </button>
               )}
-              <h2 className="text-sm font-bold tracking-tight sm:text-base">
+              <h2 className="text-[18px] font-bold tracking-tight sm:text-[20px]">
                 Live Passenger Boarding Sheet
               </h2>
               {statusBadges}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[15px] dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
                   className={cn(
-                    "rounded-md px-2 py-1 font-semibold transition",
+                    "rounded-md px-2.5 py-1 font-semibold transition",
                     viewMode === "grid"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2431,7 +2439,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("bmb")}
                   className={cn(
-                    "rounded-md px-2 py-1 font-semibold transition",
+                    "rounded-md px-2.5 py-1 font-semibold transition",
                     viewMode === "bmb"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2443,7 +2451,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("table")}
                   className={cn(
-                    "rounded-md px-2 py-1 font-semibold transition",
+                    "rounded-md px-2.5 py-1 font-semibold transition",
                     viewMode === "table"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2458,7 +2466,7 @@ export function BoardingWorkspace({
                 disabled={grid.cells.length === 0}
                 onClick={handlePrintDepartureList}
                 title="Print A4 Departure List (BookMeBus Format)"
-                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[15px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
               >
                 🖨 Print A4
               </button>
@@ -2476,7 +2484,7 @@ export function BoardingWorkspace({
                     })
                   }
                   title="Announce this departure in Khmer & English on lobby speaker"
-                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-[15px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
                 >
                   🔊 Announce
                 </button>
@@ -2486,7 +2494,7 @@ export function BoardingWorkspace({
                 type="button"
                 onClick={() => handleSwitchMode(!demoMode)}
                 className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
+                  "rounded-lg border px-2.5 py-1.5 text-[15px] font-semibold transition",
                   demoMode
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
                     : "border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200"
@@ -2499,14 +2507,14 @@ export function BoardingWorkspace({
                 href={grid.departureListUrl || grid.sellTicketsUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
               >
                 Original BMB ↗
               </a>
 
               <Link
                 href={fullscreenHref}
-                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300"
+                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[15px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300"
               >
                 Fullscreen Tablet ↗
               </Link>
@@ -2516,27 +2524,27 @@ export function BoardingWorkspace({
         </div>
       ) : (
         <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5">
+          <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-2.5 px-3 py-2.5 sm:px-5">
             <div className="flex flex-wrap items-center gap-2">
               <Link
                 href="/"
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 ← KS AI
               </Link>
-              <h1 className="text-sm font-bold tracking-tight sm:text-base">
+              <h1 className="text-[18px] font-bold tracking-tight sm:text-[20px]">
                 Live Tablet Boarding Sheet
               </h1>
               {statusBadges}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+              <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[15px] dark:border-slate-700 dark:bg-slate-800">
                 <button
                   type="button"
                   onClick={() => setViewMode("grid")}
                   className={cn(
-                    "rounded-md px-2 py-1 font-semibold transition",
+                    "rounded-md px-2.5 py-1 font-semibold transition",
                     viewMode === "grid"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2548,7 +2556,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("bmb")}
                   className={cn(
-                    "rounded-md px-2 py-1 font-semibold transition",
+                    "rounded-md px-2.5 py-1 font-semibold transition",
                     viewMode === "bmb"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2560,7 +2568,7 @@ export function BoardingWorkspace({
                   type="button"
                   onClick={() => setViewMode("table")}
                   className={cn(
-                    "rounded-md px-2 py-1 font-semibold transition",
+                    "rounded-md px-2.5 py-1 font-semibold transition",
                     viewMode === "table"
                       ? "bg-white text-slate-900 shadow-xs dark:bg-slate-700 dark:text-white"
                       : "text-slate-600 dark:text-slate-300"
@@ -2575,7 +2583,7 @@ export function BoardingWorkspace({
                 disabled={grid.cells.length === 0}
                 onClick={handlePrintDepartureList}
                 title="Print A4 Departure List (BookMeBus Format)"
-                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
+                className="rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-[15px] font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200"
               >
                 🖨 Print A4
               </button>
@@ -2593,7 +2601,7 @@ export function BoardingWorkspace({
                     })
                   }
                   title="Announce this departure in Khmer & English on lobby speaker"
-                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-[15px] font-semibold text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
                 >
                   🔊 Announce
                 </button>
@@ -2603,7 +2611,7 @@ export function BoardingWorkspace({
                 type="button"
                 onClick={() => handleSwitchMode(!demoMode)}
                 className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
+                  "rounded-lg border px-2.5 py-1.5 text-[15px] font-semibold transition",
                   demoMode
                     ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
                     : "border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200"
@@ -2616,7 +2624,7 @@ export function BoardingWorkspace({
                 href={grid.departureListUrl || grid.sellTicketsUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
+                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[15px] font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
               >
                 Original BMB ↗
               </a>
@@ -2624,7 +2632,7 @@ export function BoardingWorkspace({
               <button
                 type="button"
                 onClick={openLogin}
-                className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-[15px] font-semibold text-white hover:bg-amber-700"
               >
                 {authStatus.hasSavedSession ? "BookMeBus Switch" : "BookMeBus Login"}
               </button>
