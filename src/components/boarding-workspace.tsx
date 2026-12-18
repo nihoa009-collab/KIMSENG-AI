@@ -685,23 +685,54 @@ function WalkingCorridorIcon() {
   );
 }
 
-const LG_COL_SPAN_CLASS: Record<number, string> = {
-  1: "lg:col-span-1",
-  2: "lg:col-span-2",
-  3: "lg:col-span-3",
-  4: "lg:col-span-4",
+const COL_SPAN_CLASS: Record<number, string> = {
+  1: "col-span-1",
+  2: "col-span-2",
+  3: "col-span-3",
+  4: "col-span-4",
 };
 
-const LG_ROW_SPAN_CLASS: Record<number, string> = {
-  1: "lg:row-span-1",
-  2: "lg:row-span-2",
-  3: "lg:row-span-3",
-  4: "lg:row-span-4",
-  5: "lg:row-span-5",
-  6: "lg:row-span-6",
-  7: "lg:row-span-7",
-  8: "lg:row-span-8",
+const ROW_SPAN_CLASS: Record<number, string> = {
+  1: "row-span-1",
+  2: "row-span-2",
+  3: "row-span-3",
+  4: "row-span-4",
+  5: "row-span-5",
+  6: "row-span-6",
+  7: "row-span-7",
+  8: "row-span-8",
 };
+
+// ---- Compact phone-view helpers (Modern Grid, below lg breakpoint) ----
+
+function shortenPhone(phone: string): string {
+  const digits = phone.replace(/[\s-]/g, "");
+  if (/^\+?855/.test(digits)) {
+    return `0${digits.replace(/^\+?855/, "")}`;
+  }
+  return digits;
+}
+
+function compactTicketType(ticketType: string): string {
+  const raw = ticketType.trim();
+  const lower = raw.toLowerCase();
+  if (lower === "agency_retail") return "Retail";
+  if (lower === "online_booking") return "Online";
+  const paren = raw.match(/^agency\s*\((.+)\)$/i);
+  if (paren) return paren[1].trim();
+  return raw.replace(/_/g, " ");
+}
+
+function compactFare(fareText: string): string {
+  if (!fareText) return "";
+  const n = Number(fareText.replace(/[^0-9.]/g, ""));
+  return Number.isFinite(n) && n > 0 ? `$${n}` : fareText;
+}
+
+function compactIssuer(issuer: string): string {
+  return issuer.replace(/_kimseng(_agency)?$/i, "");
+}
+
 
 type ModernEmptySlot =
   | { kind: "driver"; colSpan: number; rowSpan: 1 }
@@ -1362,7 +1393,7 @@ function BoardingSheetSurface({
       </div>
 
       {/* Modern Seat Grid or Manifest Table Surface */}
-      <div className="rounded-2xl border border-slate-300 bg-slate-100 p-2.5 shadow-inner sm:p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
+      <div className="rounded-2xl border border-slate-300 bg-slate-100 p-1.5 shadow-inner lg:p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
         {viewMode === "table" ? (
           <div className="overflow-x-auto rounded-xl border border-slate-300 bg-white text-slate-900 shadow-sm">
             <table className="min-w-full border-collapse text-left text-[15.5px]">
@@ -1566,7 +1597,7 @@ function BoardingSheetSurface({
           </div>
         ) : (
           /* Modern 2D Van Seat Grid — Untruncated rounded cards */
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-4 gap-1 lg:gap-2.5">
             {grid.cells.map((row, rowIndex) =>
               row.map((seat, colIndex) => {
                 if (!seat) {
@@ -1579,14 +1610,14 @@ function BoardingSheetSurface({
                       <div
                         key={`empty-${rowIndex}-${colIndex}`}
                         className={cn(
-                          "hidden min-h-[255px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 text-center text-sky-900 lg:flex dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-200",
-                          LG_COL_SPAN_CLASS[slot.colSpan] ?? "lg:col-span-2"
+                          "flex min-h-[112px] select-none flex-col items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 text-center text-sky-900 lg:min-h-[255px] lg:gap-2 lg:rounded-xl lg:px-4 dark:border-sky-400/35 dark:bg-sky-400/10 dark:text-sky-200",
+                          COL_SPAN_CLASS[slot.colSpan] ?? "col-span-2"
                         )}
                       >
                         <SteeringWheelIcon />
-                        <span className="text-[17px] font-bold tracking-wide">តៃកុងឡាន</span>
+                        <span className="text-[12px] font-bold tracking-wide lg:text-[17px]">តៃកុងឡាន</span>
                         {(effectiveDriver || effectivePlate) && (
-                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-3 py-1 text-[14.5px] font-medium text-sky-800 dark:bg-sky-400/10 dark:text-sky-200">
+                          <span className="max-w-full truncate rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-800 lg:px-3 lg:py-1 lg:text-[14.5px] dark:bg-sky-400/10 dark:text-sky-200">
                             {[effectiveDriver, effectivePlate].filter(Boolean).join(" • ")}
                           </span>
                         )}
@@ -1597,13 +1628,13 @@ function BoardingSheetSurface({
                     <div
                       key={`empty-${rowIndex}-${colIndex}`}
                       className={cn(
-                        "hidden min-h-[255px] select-none flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/[0.06] px-3 text-center text-emerald-800 lg:flex dark:border-emerald-400/35 dark:bg-emerald-400/[0.07] dark:text-emerald-300",
-                        LG_COL_SPAN_CLASS[slot.colSpan] ?? "lg:col-span-1",
-                        LG_ROW_SPAN_CLASS[slot.rowSpan] ?? "lg:row-span-1"
+                        "flex min-h-[112px] select-none flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-emerald-500/35 bg-emerald-500/[0.06] px-1 text-center text-emerald-800 lg:min-h-[255px] lg:gap-2 lg:rounded-xl lg:px-3 dark:border-emerald-400/35 dark:bg-emerald-400/[0.07] dark:text-emerald-300",
+                        COL_SPAN_CLASS[slot.colSpan] ?? "col-span-1",
+                        ROW_SPAN_CLASS[slot.rowSpan] ?? "row-span-1"
                       )}
                     >
                       {slot.rowSpan > 1 && <WalkingCorridorIcon />}
-                      <span className="text-[17px] font-bold tracking-wide">
+                      <span className="text-[10.5px] font-bold leading-tight tracking-wide lg:text-[17px]">
                         {slot.isDoorway ? "ទ្វារ • ផ្លូវដើរ" : "ផ្លូវដើរ"}
                       </span>
                     </div>
@@ -1625,7 +1656,7 @@ function BoardingSheetSurface({
                   <div
                     key={cellKey}
                     className={cn(
-                      "relative flex min-h-[255px] flex-col rounded-xl border text-slate-900 shadow-sm transition-shadow",
+                      "relative flex min-h-[112px] flex-col rounded-lg border text-slate-900 shadow-sm transition-shadow lg:min-h-[255px] lg:rounded-xl",
                       alert?.kind === "new_booking"
                         ? "border-emerald-500 bg-white ring-2 ring-emerald-400/70"
                         : alert?.kind === "seat_changed"
@@ -1637,7 +1668,89 @@ function BoardingSheetSurface({
                               : "border-slate-300 bg-white"
                     )}
                   >
-                    <div className="flex flex-1 select-text flex-col p-3 text-[14.5px] leading-snug">
+                    {/* Compact phone view (< lg): seat, status, phone, ticket type, issuer, full description */}
+                    <div className="flex flex-1 select-text flex-col gap-0.5 p-1 text-[10px] leading-tight lg:hidden">
+                      <div className="flex items-center justify-between gap-0.5">
+                        <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-blue-600 px-1 text-[10px] font-bold text-white">
+                          {seat.label}
+                        </span>
+                        {seat.status !== "blank" && (
+                          <span
+                            className={cn(
+                              "min-w-0 truncate rounded px-0.5 text-[9px] font-extrabold uppercase",
+                              seat.status === "paid"
+                                ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
+                                : seat.status === "on_hold"
+                                  ? "border border-amber-300 bg-amber-100 text-amber-900"
+                                  : "bg-slate-200 text-slate-800"
+                            )}
+                          >
+                            {seat.status === "paid"
+                              ? "PAID"
+                              : seat.status === "on_hold"
+                                ? "HOLD"
+                                : seat.reservationStatusText || seat.status}
+                          </span>
+                        )}
+                        {seat.status !== "blank" && (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleCheckedSeat(seat.label)}
+                            className={cn(
+                              "relative z-20 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[11px] font-bold",
+                              isChecked
+                                ? "border-emerald-600 bg-emerald-600 text-white"
+                                : "border-slate-300 bg-white text-slate-400"
+                            )}
+                          >
+                            ✓
+                          </button>
+                        )}
+                      </div>
+
+                      {seat.status === "blank" ? (
+                        <div className="flex flex-1 items-center justify-center text-[10px] font-bold tracking-wider text-slate-300">
+                          BLANK
+                        </div>
+                      ) : (
+                        <>
+                          {seat.phone && (
+                            <div className="font-mono text-[10px] font-semibold text-slate-800">
+                              {shortenPhone(seat.phone)}
+                            </div>
+                          )}
+                          {seat.ticketType && (
+                            <div className="break-words text-[10px] font-bold leading-tight text-slate-900">
+                              {compactTicketType(seat.ticketType)}
+                              {compactFare(fareText) ? ` • ${compactFare(fareText)}` : ""}
+                            </div>
+                          )}
+                          {seat.issuer && (
+                            <div className="truncate text-[9px] text-slate-500">
+                              {compactIssuer(seat.issuer)}
+                            </div>
+                          )}
+                          {(pickupText || seat.isRequestPickup) && (
+                            <div className="rounded bg-sky-50 px-1 py-0.5 text-[9.5px] font-semibold text-sky-900">
+                              📍 {pickupText || "Pickup"}
+                            </div>
+                          )}
+                          {seat.description && (
+                            <div
+                              style={{
+                                fontFamily:
+                                  '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif',
+                              }}
+                              className="whitespace-pre-wrap break-words rounded bg-amber-50 px-1 py-0.5 text-[10px] leading-snug text-slate-950"
+                            >
+                              {seat.description}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+
+                    <div className="hidden flex-1 select-text flex-col p-3 text-[14.5px] leading-snug lg:flex">
                       {/* Card Header */}
                       <div className="mb-1.5 flex items-start justify-between gap-1.5 border-b border-slate-100 pb-1.5">
                         <div className="flex min-w-0 flex-wrap items-center gap-1">
