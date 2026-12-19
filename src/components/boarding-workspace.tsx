@@ -44,7 +44,7 @@ interface BoardingWorkspaceProps {
   }) => void;
 }
 
-const LIVE_POLL_INTERVAL_MS = 3500;
+const LIVE_POLL_INTERVAL_MS = 3000;
 const LOCAL_STORAGE_PREFIX = "ks_boarding_sheet_v1:";
 
 function readLocalAnnotations(sheetKey: string): BoardingSheetAnnotations | null {
@@ -2125,7 +2125,7 @@ export function BoardingWorkspace({
     }
   }, [demoMode, fetchLiveGrid, initialAuthStatus.hasSavedSession]);
 
-  // Live background polling every 3.5s. Sequential: the next poll is scheduled only after the
+  // Live background polling every 3s. Sequential: the next poll is scheduled only after the
   // previous request finishes, so slow BookMeBus responses never overlap or arrive out of order.
   useEffect(() => {
     if (demoMode || !autoLive) return;
@@ -2430,7 +2430,7 @@ export function BoardingWorkspace({
           ? "Demo Simulator (03:30 PM)"
           : grid.authenticated
             ? autoLive
-              ? "Live Sync 3.5s 🟢"
+              ? "Live Sync 3s 🟢"
               : "Live (Paused)"
             : "BookMeBus Offline"}
       </span>
