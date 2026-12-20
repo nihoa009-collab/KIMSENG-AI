@@ -1096,7 +1096,7 @@ function BoardingSheetSurface({
     if (!openMenuSeat) return;
     const onPointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest("[data-seat-menu-root]")) return;
+      if (target instanceof Element && target.closest("[data-seat-status-menu], [data-seat-status-trigger]")) return;
       setOpenMenuSeat(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1139,18 +1139,6 @@ function BoardingSheetSurface({
     },
     [persistAnnotations, sheetKey]
   );
-
-  const handleSeatCardClick = useCallback((e: React.MouseEvent, seat: BoardingSeatData) => {
-    if (seat.status === "blank") return;
-    const target = e.target;
-    if (target instanceof Element && target.closest("a, button, input, select, textarea, [data-seat-status-menu]")) {
-      return;
-    }
-    if (typeof window !== "undefined" && window.getSelection()?.toString().trim()) {
-      return;
-    }
-    setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
-  }, []);
 
   const handleHeaderFieldChange = useCallback(
     (field: "plateOverride" | "driverNote" | "cashOrTripNote", value: string) => {
@@ -1368,11 +1356,8 @@ function BoardingSheetSurface({
                 return (
                   <div
                     key={cellKey}
-                    data-seat-menu-root={isMenuOpen ? "true" : undefined}
-                    onClick={(e) => handleSeatCardClick(e, seat)}
                     className={cn(
                       "relative flex min-h-[245px] select-text flex-col border-r border-b border-[#dddddd] p-3 text-[16px] leading-[1.45] text-[#333333]",
-                      seat.status !== "blank" && "cursor-pointer",
                       isMenuOpen && "z-30",
                       checkStatus === "present"
                         ? "bg-[#f0fdf4]"
@@ -1436,6 +1421,7 @@ function BoardingSheetSurface({
                         {seat.status !== "blank" && (
                           <button
                             type="button"
+                            data-seat-status-trigger="true"
                             onClick={(e) => {
                               e.stopPropagation();
                               setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
@@ -1712,9 +1698,7 @@ function BoardingSheetSurface({
                   return (
                     <tr
                       key={`row:${seat.label}`}
-                      onClick={(e) => handleSeatCardClick(e, seat)}
                       className={cn(
-                        seat.status !== "blank" && "cursor-pointer",
                         alert?.kind === "new_booking"
                           ? "bg-emerald-100"
                           : alert?.kind === "seat_changed"
@@ -1867,12 +1851,10 @@ function BoardingSheetSurface({
                             </span>
                           </td>
 
-                          <td
-                            data-seat-menu-root={isMenuOpen ? "true" : undefined}
-                            className="relative px-2.5 py-2 text-center align-top"
-                          >
+                          <td className="relative px-2.5 py-2 text-center align-top">
                             <button
                               type="button"
+                              data-seat-status-trigger="true"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
@@ -1973,11 +1955,8 @@ function BoardingSheetSurface({
                 return (
                   <div
                     key={cellKey}
-                    data-seat-menu-root={isMenuOpen ? "true" : undefined}
-                    onClick={(e) => handleSeatCardClick(e, seat)}
                     className={cn(
                       "relative flex min-h-[112px] flex-col rounded-lg border text-slate-900 shadow-sm transition-shadow lg:min-h-[255px] lg:rounded-xl",
-                      seat.status !== "blank" && "cursor-pointer",
                       isMenuOpen && "z-30",
                       alert?.kind === "new_booking"
                         ? "border-emerald-500 bg-white ring-2 ring-emerald-400/70"
@@ -2028,6 +2007,7 @@ function BoardingSheetSurface({
                         {seat.status !== "blank" && (
                           <button
                             type="button"
+                            data-seat-status-trigger="true"
                             onClick={(e) => {
                               e.stopPropagation();
                               setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
@@ -2119,26 +2099,29 @@ function BoardingSheetSurface({
                           )}
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
-                          }}
-                          title="Select passenger status"
-                          className={cn(
-                            "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[14.5px] font-bold transition",
-                            checkStatus === "present"
-                              ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                              : checkStatus === "en_route"
-                                ? "border-sky-600 bg-sky-600 text-white shadow-sm"
-                                : checkStatus === "no_show"
-                                  ? "border-rose-600 bg-rose-600 text-white shadow-sm"
-                                  : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
-                          )}
-                        >
-                          {getSeatStatusSymbol(checkStatus)}
-                        </button>
+                        {seat.status !== "blank" && (
+                          <button
+                            type="button"
+                            data-seat-status-trigger="true"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
+                            }}
+                            title="Select passenger status"
+                            className={cn(
+                              "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[14.5px] font-bold transition",
+                              checkStatus === "present"
+                                ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
+                                : checkStatus === "en_route"
+                                  ? "border-sky-600 bg-sky-600 text-white shadow-sm"
+                                  : checkStatus === "no_show"
+                                    ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                                    : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                            )}
+                          >
+                            {getSeatStatusSymbol(checkStatus)}
+                          </button>
+                        )}
                       </div>
 
                       {/* Diff / Live Event Banner */}
