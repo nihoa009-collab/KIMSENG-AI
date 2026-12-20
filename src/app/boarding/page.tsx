@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { BoardingWorkspace } from "@/components/boarding-workspace";
-import { DEMO_SHEET_KEY } from "@/lib/boarding-demo-data";
 import { getBoardingSheetAnnotations } from "@/lib/boarding-store";
 import { fetchBookMeBusBoardingGrid, getBookMeBusAuthStatus } from "@/lib/bookmebus-bot";
 import { getDeviceIdFromServerCookies } from "@/lib/device-session";
@@ -75,19 +74,16 @@ async function BoardingPageLoader({
   const timeHint = getParamString(sp.time).trim();
   const tripIdParam = Number(getParamString(sp.tripId));
   const tripId = Number.isFinite(tripIdParam) && tripIdParam > 0 ? tripIdParam : null;
-  const forceDemo = getParamString(sp.demo) === "1";
 
   const deviceId = await getDeviceIdFromServerCookies();
   const authStatus = await getBookMeBusAuthStatus(deviceId);
   const canTryLive =
-    !forceDemo &&
-    (authStatus.hasSavedSession ||
-      authStatus.hasSavedCredentials ||
-      authStatus.hasEnvCredentials);
+    authStatus.hasSavedSession ||
+    authStatus.hasSavedCredentials ||
+    authStatus.hasEnvCredentials;
 
   let initialGrid: BoardingGridResponse | null = null;
   let initialAnnotations: BoardingSheetAnnotations | null = null;
-  let initialDemoMode = !canTryLive;
 
   if (canTryLive) {
     initialGrid = await fetchBookMeBusBoardingGrid({
@@ -99,16 +95,10 @@ async function BoardingPageLoader({
       deviceId,
     });
 
-    if (!initialGrid.authenticated) {
-      initialDemoMode = true;
-    } else if (initialGrid.selectedTrip) {
+    if (initialGrid.authenticated && initialGrid.selectedTrip) {
       const sheetKey = `bmb:${initialGrid.isoDate}:${initialGrid.originId}:${initialGrid.destinationId}:${initialGrid.selectedTrip.tripId}`;
       initialAnnotations = await getBoardingSheetAnnotations(sheetKey);
     }
-  }
-
-  if (initialDemoMode) {
-    initialAnnotations = await getBoardingSheetAnnotations(DEMO_SHEET_KEY);
   }
 
   return (
@@ -121,7 +111,6 @@ async function BoardingPageLoader({
       initialBookmebusDate={bookmebusDate}
       initialIsoDate={isoDate}
       initialTimeHint={timeHint}
-      initialDemoMode={initialDemoMode}
     />
   );
 }

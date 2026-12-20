@@ -7,13 +7,6 @@ import {
   BOOKMEBUS_LOCATIONS,
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
-import {
-  DEMO_SHEET_KEY,
-  createDemoBoardingGrid,
-  simulateDemoCancelSeat6,
-  simulateDemoNewBooking,
-  simulateDemoUpdateSeat8,
-} from "@/lib/boarding-demo-data";
 import { cn } from "@/lib/utils";
 import type {
   BoardingGridResponse,
@@ -33,7 +26,6 @@ interface BoardingWorkspaceProps {
   initialBookmebusDate: string;
   initialIsoDate: string;
   initialTimeHint: string;
-  initialDemoMode: boolean;
   embedded?: boolean;
   onCloseEmbedded?: () => void;
   onExternalOpenLogin?: () => void;
@@ -1000,7 +992,6 @@ interface BoardingSheetSurfaceProps {
   serverAnnotations: BoardingSheetAnnotations | null;
   alerts: Record<string, SeatDiffAlert>;
   onDismissAlert: (seatLabel: string) => void;
-  onSyncStatusChange: (status: "saved" | "saving" | "offline") => void;
   hasPendingSaveRef: React.MutableRefObject<boolean>;
   localUpdatedAtRef: React.MutableRefObject<string>;
   annotationsRef: React.MutableRefObject<BoardingSheetAnnotations>;
@@ -1015,7 +1006,6 @@ function BoardingSheetSurface({
   serverAnnotations,
   alerts,
   onDismissAlert,
-  onSyncStatusChange,
   hasPendingSaveRef,
   localUpdatedAtRef,
   annotationsRef,
@@ -1044,7 +1034,6 @@ function BoardingSheetSurface({
     (next: BoardingSheetAnnotations) => {
       writeLocalAnnotations(next);
       hasPendingSaveRef.current = true;
-      onSyncStatusChange("saving");
 
       if (saveTimerRef.current) {
         window.clearTimeout(saveTimerRef.current);
@@ -1052,25 +1041,19 @@ function BoardingSheetSurface({
 
       saveTimerRef.current = window.setTimeout(async () => {
         try {
-          const res = await fetch("/api/bookmebus/boarding/notes", {
+          await fetch("/api/bookmebus/boarding/notes", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(next),
           });
-          if (res.ok) {
-            hasPendingSaveRef.current = false;
-            onSyncStatusChange("saved");
-          } else {
-            hasPendingSaveRef.current = false;
-            onSyncStatusChange("offline");
-          }
         } catch {
+          // keep local copy if offline
+        } finally {
           hasPendingSaveRef.current = false;
-          onSyncStatusChange("offline");
         }
       }, 550);
     },
-    [hasPendingSaveRef, onSyncStatusChange]
+    [hasPendingSaveRef]
   );
 
   // Merge newer remote check-ins (e.g., gate <-> counter sync)
@@ -1203,11 +1186,11 @@ function BoardingSheetSurface({
           )}
         </div>
 
-        {/* Synced Inputs & Live Tallies (Always Shown) */}
+        {/* Live Boarding Tallies (Always Shown) */}
         <div className="mt-3 rounded border border-[#dddddd] bg-[#f9f9f9] p-3">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[15.5px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[15.5px]">
             <span className="font-semibold text-[#555555]">
-              {grid.bookmebusDate} • Quick Overrides (Synced &amp; Printed)
+              {grid.bookmebusDate} • Live Boarding Tallies
             </span>
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="rounded border border-[#dddddd] bg-white px-2 py-0.5 font-semibold text-[#333333]">
@@ -1237,45 +1220,6 @@ function BoardingSheetSurface({
               <span className="rounded border border-[#dddddd] bg-white px-2 py-0.5 font-semibold text-[#666666]">
                 Blank: {blankSeatsCount}
               </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
-                Vehicle Plate No. (Override &amp; Voice)
-              </label>
-              <input
-                type="text"
-                value={annotations.plateOverride ?? ""}
-                onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
-                placeholder={grid.plateNumber || "e.g. 2AK-4062"}
-                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 font-mono text-[15.5px] font-semibold uppercase text-[#333333] focus:border-[#337ab7] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
-                Driver Name &amp; Phone (Override)
-              </label>
-              <input
-                type="text"
-                value={annotations.driverNote ?? ""}
-                onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
-                placeholder={grid.driverSummary || "e.g. បងម៉ាប់ (070213231)"}
-                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-[15.5px] font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
-                Trip / Cash Remark (Printed)
-              </label>
-              <input
-                type="text"
-                value={annotations.cashOrTripNote ?? ""}
-                onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
-                placeholder="Optional gate / cash note..."
-                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-[15.5px] font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
-              />
             </div>
           </div>
         </div>
@@ -1564,6 +1508,48 @@ function BoardingSheetSurface({
             )}
           </div>
         </div>
+
+        {/* Synced Quick Overrides (Below Seat Grid) */}
+        <div className="mt-3 rounded border border-[#dddddd] bg-[#f9f9f9] p-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
+                Vehicle Plate No. (Override &amp; Voice)
+              </label>
+              <input
+                type="text"
+                value={annotations.plateOverride ?? ""}
+                onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
+                placeholder={grid.plateNumber || "e.g. 2AK-4062"}
+                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 font-mono text-[15.5px] font-semibold uppercase text-[#333333] focus:border-[#337ab7] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
+                Driver Name &amp; Phone (Override)
+              </label>
+              <input
+                type="text"
+                value={annotations.driverNote ?? ""}
+                onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
+                placeholder={grid.driverSummary || "e.g. បងម៉ាប់ (070213231)"}
+                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-[15.5px] font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[14px] font-semibold text-[#555555]">
+                Trip / Cash Remark (Printed)
+              </label>
+              <input
+                type="text"
+                value={annotations.cashOrTripNote ?? ""}
+                onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
+                placeholder="Optional gate / cash note..."
+                className="w-full rounded-[3px] border border-[#cccccc] bg-white px-2.5 py-1.5 text-[15.5px] font-medium text-[#333333] focus:border-[#337ab7] focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1622,46 +1608,6 @@ function BoardingSheetSurface({
           <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             Blank: {blankSeatsCount}
           </span>
-        </div>
-      </div>
-
-      {/* Modern Printable Driver / Plate / Trip Remark Bar */}
-      <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Vehicle Plate No. (Printed &amp; Voice)
-          </label>
-          <input
-            type="text"
-            value={annotations.plateOverride ?? ""}
-            onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
-            placeholder={grid.plateNumber || "e.g. 2AK 57-01"}
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Driver Name &amp; Phone (Printed)
-          </label>
-          <input
-            type="text"
-            value={annotations.driverNote ?? ""}
-            onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
-            placeholder={grid.driverSummary || "e.g. បងសំបូរ 012 345 678"}
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            Trip / Cash Remark (Printed)
-          </label>
-          <input
-            type="text"
-            value={annotations.cashOrTripNote ?? ""}
-            onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
-            placeholder="Optional gate / cash note..."
-            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-          />
         </div>
       </div>
 
@@ -2268,6 +2214,46 @@ function BoardingSheetSurface({
           </div>
         )}
       </div>
+
+      {/* Modern Printable Driver / Plate / Trip Remark Bar */}
+      <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xs sm:grid-cols-3 dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Vehicle Plate No. (Printed &amp; Voice)
+          </label>
+          <input
+            type="text"
+            value={annotations.plateOverride ?? ""}
+            onChange={(e) => handleHeaderFieldChange("plateOverride", e.target.value)}
+            placeholder={grid.plateNumber || "e.g. 2AK 57-01"}
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-semibold uppercase text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Driver Name &amp; Phone (Printed)
+          </label>
+          <input
+            type="text"
+            value={annotations.driverNote ?? ""}
+            onChange={(e) => handleHeaderFieldChange("driverNote", e.target.value)}
+            placeholder={grid.driverSummary || "e.g. បងសំបូរ 012 345 678"}
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+            Trip / Cash Remark (Printed)
+          </label>
+          <input
+            type="text"
+            value={annotations.cashOrTripNote ?? ""}
+            onChange={(e) => handleHeaderFieldChange("cashOrTripNote", e.target.value)}
+            placeholder="Optional gate / cash note..."
+            className="w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          />
+        </div>
+      </div>
     </div>
   );
 }
@@ -2281,13 +2267,11 @@ export function BoardingWorkspace({
   initialBookmebusDate,
   initialIsoDate,
   initialTimeHint,
-  initialDemoMode,
   embedded = false,
   onCloseEmbedded,
   onExternalOpenLogin,
   onOpenVoiceAnnounce,
 }: BoardingWorkspaceProps) {
-  const [demoMode, setDemoMode] = useState(initialDemoMode);
   const [originId, setOriginId] = useState(initialOriginId);
   const [destinationId, setDestinationId] = useState(initialDestinationId);
   const [isoDate, setIsoDate] = useState(initialIsoDate);
@@ -2297,15 +2281,13 @@ export function BoardingWorkspace({
   const [timeHint, setTimeHint] = useState(initialTimeHint);
 
   const [grid, setGrid] = useState<BoardingGridResponse>(() =>
-    initialDemoMode
-      ? createDemoBoardingGrid()
-      : (initialGrid ??
-        createEmptyLivePlaceholderGrid(
-          initialOriginId,
-          initialDestinationId,
-          initialBookmebusDate,
-          initialIsoDate
-        ))
+    initialGrid ??
+    createEmptyLivePlaceholderGrid(
+      initialOriginId,
+      initialDestinationId,
+      initialBookmebusDate,
+      initialIsoDate
+    )
   );
   const [serverAnnotations, setServerAnnotations] = useState<BoardingSheetAnnotations | null>(
     initialAnnotations
@@ -2315,8 +2297,7 @@ export function BoardingWorkspace({
 
   const [viewMode, setViewMode] = useState<BoardingViewMode>("grid");
   const [autoLive, setAutoLive] = useState(true);
-  const [isLoadingGrid, setIsLoadingGrid] = useState(() => !initialDemoMode && !initialGrid);
-  const [syncStatus, setSyncStatus] = useState<"saved" | "saving" | "offline">("saved");
+  const [isLoadingGrid, setIsLoadingGrid] = useState(() => !initialGrid);
   const [liveToast, setLiveToast] = useState<string | null>(null);
   const [alerts, setAlerts] = useState<Record<string, SeatDiffAlert>>({});
 
@@ -2349,11 +2330,9 @@ export function BoardingWorkspace({
     alertsRef.current = alerts;
   }, [alerts]);
 
-  const activeSheetKey = demoMode
-    ? DEMO_SHEET_KEY
-    : grid.selectedTrip
-      ? `bmb:${grid.isoDate}:${grid.originId}:${grid.destinationId}:${grid.selectedTrip.tripId}`
-      : `bmb:${isoDate}:${originId}:${destinationId}:none`;
+  const activeSheetKey = grid.selectedTrip
+    ? `bmb:${grid.isoDate}:${grid.originId}:${grid.destinationId}:${grid.selectedTrip.tripId}`
+    : `bmb:${isoDate}:${originId}:${destinationId}:none`;
 
   const applyNewGridWithDiff = useCallback(
     (nextGrid: BoardingGridResponse, nextAnnotations?: BoardingSheetAnnotations | null) => {
@@ -2450,16 +2429,16 @@ export function BoardingWorkspace({
       return;
     }
 
-    if (!demoMode && !didInitialFetchRef.current) {
+    if (!didInitialFetchRef.current) {
       didInitialFetchRef.current = true;
       void fetchLiveGrid();
     }
-  }, [demoMode, fetchLiveGrid, initialAuthStatus.hasSavedSession]);
+  }, [fetchLiveGrid, initialAuthStatus.hasSavedSession]);
 
   // Live background polling every 3s. Sequential: the next poll is scheduled only after the
   // previous request finishes, so slow BookMeBus responses never overlap or arrive out of order.
   useEffect(() => {
-    if (demoMode || !autoLive) return;
+    if (!autoLive) return;
     let cancelled = false;
     let timer: number | undefined;
     const tick = async () => {
@@ -2476,35 +2455,7 @@ export function BoardingWorkspace({
       cancelled = true;
       if (timer) window.clearTimeout(timer);
     };
-  }, [autoLive, demoMode, fetchLiveGrid]);
-
-  // Auto-load demo notes from server once when opening in demo mode
-  useEffect(() => {
-    if (!demoMode) return;
-    let cancelled = false;
-    void fetch(`/api/bookmebus/boarding/notes?sheetKey=${encodeURIComponent(DEMO_SHEET_KEY)}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { annotations?: BoardingSheetAnnotations } | null) => {
-        if (!cancelled && data?.annotations) {
-          setRemoteAnnotationsSignal(data.annotations);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [demoMode]);
-
-  const handleSwitchMode = (useDemo: boolean) => {
-    setAlerts({});
-    setLiveToast(null);
-    setDemoMode(useDemo);
-    if (useDemo) {
-      setGrid(createDemoBoardingGrid());
-      return;
-    }
-    void fetchLiveGrid({ nextTripId: null });
-  };
+  }, [autoLive, fetchLiveGrid]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2529,7 +2480,6 @@ export function BoardingWorkspace({
       if (res.ok && data.authenticated) {
         setShowLoginModal(false);
         setLoginPassword("");
-        setDemoMode(false);
         await fetchLiveGrid({ nextTripId: null });
       } else {
         setLoginError(data.message ?? "Invalid BookMeBus username or password.");
@@ -2561,19 +2511,6 @@ export function BoardingWorkspace({
     printHtmlViaHiddenFrame(html);
   }, [grid, viewMode]);
 
-  const fullscreenParams = new URLSearchParams({
-    origin: String(originId),
-    destination: String(destinationId),
-    date: toBookMeBusDate(isoDate) || initialBookmebusDate,
-  });
-  if (grid.selectedTrip?.departureTime) {
-    fullscreenParams.set("time", grid.selectedTrip.departureTime);
-  }
-  if (demoMode) {
-    fullscreenParams.set("demo", "1");
-  }
-  const fullscreenHref = `/boarding?${fullscreenParams.toString()}`;
-
   const controlsBar = (
     <div
       className={cn(
@@ -2581,46 +2518,7 @@ export function BoardingWorkspace({
         !embedded && "mx-auto max-w-[1440px] sm:px-5"
       )}
     >
-      {demoMode ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Test Live Updates:
-          </span>
-          <button
-            type="button"
-            onClick={() => applyNewGridWithDiff(simulateDemoNewBooking(grid))}
-            className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-700"
-          >
-            + Simulate New Booking (Blank Seat)
-          </button>
-          <button
-            type="button"
-            onClick={() => applyNewGridWithDiff(simulateDemoUpdateSeat8(grid))}
-            className="rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
-          >
-            ✎ Update Seat 8 Note
-          </button>
-          <button
-            type="button"
-            onClick={() => applyNewGridWithDiff(simulateDemoCancelSeat6(grid))}
-            className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700"
-          >
-            ⚠ Cancel Seat 6
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAlerts({});
-              setLiveToast("Demo seats reset.");
-              setGrid(createDemoBoardingGrid());
-            }}
-            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-          >
-            ↺ Reset Demo Seats
-          </button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
           <select
             value={originId}
             onChange={(e) => {
@@ -2740,39 +2638,8 @@ export function BoardingWorkspace({
           >
             {isLoadingGrid ? "Refreshing..." : "Refresh"}
           </button>
-        </div>
-      )}
+      </div>
     </div>
-  );
-
-  const statusBadges = (
-    <>
-      <span
-        className={cn(
-          "rounded-full px-2 py-0.5 text-[11px] font-semibold",
-          demoMode
-            ? "bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-200"
-            : grid.authenticated
-              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200"
-              : "bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-200"
-        )}
-      >
-        {demoMode
-          ? "Demo Simulator (03:30 PM)"
-          : grid.authenticated
-            ? autoLive
-              ? "Live Sync 3s 🟢"
-              : "Live (Paused)"
-            : "BookMeBus Offline"}
-      </span>
-      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-        {syncStatus === "saving"
-          ? "Saving..."
-          : syncStatus === "offline"
-            ? "Saved locally (offline)"
-            : "Synced ✓"}
-      </span>
-    </>
   );
 
   const sheetBody = (
@@ -2795,36 +2662,27 @@ export function BoardingWorkspace({
         </div>
       )}
 
-      {!demoMode && !grid.authenticated && (
+      {!grid.authenticated && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200">
           <span>
             {grid.message || "BookMeBus session is not connected on this device."} Connect your
-            BookMeBus account for live departures, or use the 03:30 PM Demo Simulator.
+            BookMeBus account to view live departures.
           </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={openLogin}
-              className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
-            >
-              Login to BookMeBus
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchMode(true)}
-              className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
-            >
-              Open Demo Mode
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={openLogin}
+            className="rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700"
+          >
+            Login to BookMeBus
+          </button>
         </div>
       )}
 
-      {!demoMode && grid.authenticated && isLoadingGrid && grid.cells.length === 0 ? (
+      {grid.authenticated && isLoadingGrid && grid.cells.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center text-sm font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
           Loading live BookMeBus departure grid...
         </div>
-      ) : !demoMode && grid.authenticated && grid.cells.length === 0 ? (
+      ) : grid.authenticated && grid.cells.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
           {grid.message ||
             `No departure grid found for ${grid.originName} → ${grid.destinationName} on ${grid.bookmebusDate}.`}
@@ -2839,7 +2697,6 @@ export function BoardingWorkspace({
           serverAnnotations={serverAnnotations}
           alerts={alerts}
           onDismissAlert={handleDismissAlert}
-          onSyncStatusChange={setSyncStatus}
           hasPendingSaveRef={hasPendingSaveRef}
           localUpdatedAtRef={localUpdatedAtRef}
           annotationsRef={annotationsRef}
@@ -2870,10 +2727,6 @@ export function BoardingWorkspace({
                   ← Back to Booking Input
                 </button>
               )}
-              <h2 className="text-sm font-bold tracking-tight sm:text-base">
-                Live Passenger Boarding Sheet
-              </h2>
-              {statusBadges}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -2944,35 +2797,6 @@ export function BoardingWorkspace({
                   🔊 Announce
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => handleSwitchMode(!demoMode)}
-                className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
-                  demoMode
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
-                    : "border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200"
-                )}
-              >
-                {demoMode ? "Switch to Live BookMeBus" : "🧪 Open 03:30 PM Demo Simulator"}
-              </button>
-
-              <a
-                href={grid.departureListUrl || grid.sellTicketsUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
-              >
-                Original BMB ↗
-              </a>
-
-              <Link
-                href={fullscreenHref}
-                className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300"
-              >
-                Fullscreen Tablet ↗
-              </Link>
             </div>
           </div>
           {controlsBar}
@@ -2987,10 +2811,6 @@ export function BoardingWorkspace({
               >
                 ← KS AI
               </Link>
-              <h1 className="text-sm font-bold tracking-tight sm:text-base">
-                Live Tablet Boarding Sheet
-              </h1>
-              {statusBadges}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -3061,28 +2881,6 @@ export function BoardingWorkspace({
                   🔊 Announce
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => handleSwitchMode(!demoMode)}
-                className={cn(
-                  "rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
-                  demoMode
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
-                    : "border-purple-300 bg-purple-50 text-purple-800 hover:bg-purple-100 dark:border-purple-900 dark:bg-purple-950/50 dark:text-purple-200"
-                )}
-              >
-                {demoMode ? "Switch to Live BookMeBus" : "🧪 Open 03:30 PM Demo Simulator"}
-              </button>
-
-              <a
-                href={grid.departureListUrl || grid.sellTicketsUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-blue-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
-              >
-                Original BMB ↗
-              </a>
 
               <button
                 type="button"

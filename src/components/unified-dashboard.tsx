@@ -1284,13 +1284,6 @@ export function UnifiedDashboard({
             initialBookmebusDate={boardingNav.bookmebusDate}
             initialIsoDate={boardingNav.isoDate}
             initialTimeHint={boardingNav.timeHint}
-            initialDemoMode={
-              !(
-                bmbAuth.hasSavedSession ||
-                bmbAuth.hasSavedCredentials ||
-                bmbAuth.hasEnvCredentials
-              )
-            }
           />
         ) : activeTopView === "voice" ? (
           <VoiceAnnounceWorkspace
