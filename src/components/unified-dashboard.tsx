@@ -5,7 +5,6 @@ import { BoardingWorkspace } from "@/components/boarding-workspace";
 import { BookingCard } from "@/components/booking-card";
 import { BookMeBusCard } from "@/components/bookmebus-card";
 import { BookMeBusTransactionList } from "@/components/bookmebus-transaction-list";
-import { ExtensionDownloadModal } from "@/components/extension-download-modal";
 import { TransactionList } from "@/components/transaction-list";
 import { VoiceAnnounceWorkspace } from "@/components/voice-announce-workspace";
 import type { AuthStatusResponse } from "@/components/booking-dashboard";
@@ -78,8 +77,8 @@ export function UnifiedDashboard({
     keyNonce: 0,
   });
   const [rawText, setRawText] = useState("");
-  const [dryRun, setDryRun] = useState(false);
-  const [showBrowser, setShowBrowser] = useState(false);
+  const [dryRun] = useState(false);
+  const [showBrowser] = useState(false);
   const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>("kimseng_live");
   const [queueFilter, setQueueFilter] = useState<FilterTab>("all");
 
@@ -117,7 +116,6 @@ export function UnifiedDashboard({
   const [confirmClearQueue, setConfirmClearQueue] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [bannerInfo, setBannerInfo] = useState<string | null>(null);
-  const [showExtensionModal, setShowExtensionModal] = useState(false);
   const [dbStats, setDbStats] = useState<DatabaseStorageStats | undefined>(initialDbStats);
   const [isPruningDb, setIsPruningDb] = useState(false);
 
@@ -1097,115 +1095,90 @@ export function UnifiedDashboard({
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Unified Header */}
       <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-xs font-bold text-white dark:bg-blue-600">
-                KS
-              </span>
-              <h1 className="text-base font-bold tracking-tight sm:text-lg">KS AI</h1>
-              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                Auto-Detect Booking Workspace
-              </span>
+        <div className="mx-auto max-w-[1440px] px-4 py-3.5 sm:px-6">
+          <div className="flex flex-wrap items-start justify-between gap-4 sm:flex-nowrap">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white">
+                  KS
+                </span>
+                <h1 className="text-base font-bold tracking-tight sm:text-lg">KS AI</h1>
+                <span className="inline-flex items-center rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                  Auto-Detect Booking Workspace
+                </span>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                Single input automatically detects Telegram, BookMeBus Reservation, or
+                12go/SIMA/Memotechs tickets and routes execution.
+              </p>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Single input automatically detects Telegram, BookMeBus Reservation, or
-              12go/SIMA/Memotechs tickets and routes execution.
-            </p>
+
+            {/* Top-Right Accounts: Kimseng stacked directly above BookMeBus */}
+            <div className="ml-auto flex min-w-[270px] shrink-0 flex-col gap-1.5">
+              {/* Kimseng Auth Pill + Action */}
+              <div className="flex h-8 items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/80">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-2 w-2 shrink-0 rounded-full",
+                      ksAuth.hasSavedSession || ksAuth.hasEnvCredentials
+                        ? "bg-emerald-500"
+                        : "bg-amber-500"
+                    )}
+                  />
+                  <span className="text-slate-500 dark:text-slate-400">Kimseng:</span>
+                  <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                    {ksAuth.hasSavedSession
+                      ? ksAuth.emailHint || "Connected"
+                      : ksAuth.hasSavedCredentials || ksAuth.hasEnvCredentials
+                        ? "Auto"
+                        : "Offline"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isAnyAutomationBusy}
+                  onClick={openKsLoginModal}
+                  className="shrink-0 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
+                >
+                  {ksAuth.hasSavedSession ? "Switch" : "Login"}
+                </button>
+              </div>
+
+              {/* BookMeBus Auth Pill + Action */}
+              <div className="flex h-8 items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/80">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-2 w-2 shrink-0 rounded-full",
+                      bmbAuth.hasSavedSession || bmbAuth.hasEnvCredentials
+                        ? "bg-emerald-500"
+                        : "bg-amber-500"
+                    )}
+                  />
+                  <span className="text-slate-500 dark:text-slate-400">BookMeBus:</span>
+                  <span className="truncate font-semibold text-slate-900 dark:text-slate-100">
+                    {bmbAuth.hasSavedSession
+                      ? bmbAuth.usernameHint || "Connected"
+                      : bmbAuth.hasSavedCredentials || bmbAuth.hasEnvCredentials
+                        ? "Auto"
+                        : "Offline"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isAnyAutomationBusy}
+                  onClick={openBmbLoginModal}
+                  className="shrink-0 rounded bg-amber-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {bmbAuth.hasSavedSession ? "Switch" : "Login"}
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800">
-              <input
-                type="checkbox"
-                checked={showBrowser}
-                onChange={(e) => setShowBrowser(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-blue-600"
-              />
-              Show Browser Window
-            </label>
-
-            <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium dark:border-slate-700 dark:bg-slate-800">
-              <input
-                type="checkbox"
-                checked={dryRun}
-                onChange={(e) => setDryRun(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-teal-600"
-              />
-              Dry Run (Check Seats Only)
-            </label>
-
-            {/* Kimseng Auth Pill + Action */}
-            <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
-              <span
-                className={cn(
-                  "h-2 w-2 rounded-full",
-                  ksAuth.hasSavedSession || ksAuth.hasEnvCredentials
-                    ? "bg-emerald-500"
-                    : "bg-amber-500"
-                )}
-              />
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                Kimseng:{" "}
-                <span className="font-semibold">
-                  {ksAuth.hasSavedSession
-                    ? ksAuth.emailHint || "Connected"
-                    : ksAuth.hasSavedCredentials || ksAuth.hasEnvCredentials
-                      ? "Auto"
-                      : "Offline"}
-                </span>
-              </span>
-              <button
-                type="button"
-                disabled={isAnyAutomationBusy}
-                onClick={openKsLoginModal}
-                className="ml-1 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
-              >
-                {ksAuth.hasSavedSession ? "Switch" : "Login"}
-              </button>
-            </div>
-
-            {/* BookMeBus Auth Pill + Action */}
-            <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800">
-              <span
-                className={cn(
-                  "h-2 w-2 rounded-full",
-                  bmbAuth.hasSavedSession || bmbAuth.hasEnvCredentials
-                    ? "bg-emerald-500"
-                    : "bg-amber-500"
-                )}
-              />
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
-                BookMeBus:{" "}
-                <span className="font-semibold">
-                  {bmbAuth.hasSavedSession
-                    ? bmbAuth.usernameHint || "Connected"
-                    : bmbAuth.hasSavedCredentials || bmbAuth.hasEnvCredentials
-                      ? "Auto"
-                      : "Offline"}
-                </span>
-              </span>
-              <button
-                type="button"
-                disabled={isAnyAutomationBusy}
-                onClick={openBmbLoginModal}
-                className="ml-1 rounded bg-amber-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-              >
-                {bmbAuth.hasSavedSession ? "Switch" : "Login"}
-              </button>
-            </div>
-
-            {/* Print Extension Installer Button */}
-            <button
-              type="button"
-              onClick={() => setShowExtensionModal(true)}
-              title="Save unpacked 80mm Driver Print Chrome/Edge extension folder or ZIP"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-900/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-950/80"
-            >
-              Print Extension
-            </button>
-
-            {/* Live Boarding List Toggle Button */}
+          {/* Bottom Strip: Boarding List (left) + Neon DB Meter (right) */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-2.5 dark:border-slate-800">
             <button
               type="button"
               onClick={() =>
@@ -1213,7 +1186,7 @@ export function UnifiedDashboard({
               }
               title="Toggle live passenger boarding list"
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition",
                 activeTopView === "boarding"
                   ? "border-emerald-600 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
                   : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950/90"
@@ -1222,32 +1195,15 @@ export function UnifiedDashboard({
               {activeTopView === "boarding" ? "✓ Boarding List" : "Boarding List"}
             </button>
 
-            {/* Lobby Boarding Voice Announcer Toggle Button */}
-            <button
-              type="button"
-              onClick={() =>
-                setActiveTopView((prev) => (prev === "voice" ? "booking" : "voice"))
-              }
-              title="Open Khmer + English lobby boarding voice announcer"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition",
-                activeTopView === "voice"
-                  ? "border-sky-600 bg-sky-600 text-white shadow-sm hover:bg-sky-700"
-                  : "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300 dark:hover:bg-sky-950/90"
-              )}
-            >
-              {activeTopView === "voice" ? "✓ 🔊 Lobby Voice" : "🔊 Lobby Voice"}
-            </button>
-
             {/* Neon DB Storage Meter + Manual Prune */}
             {dbStats?.configured && (
               <div
                 title={`Kimseng rows: ${dbStats.kimsengRows} | BookMeBus rows: ${dbStats.bookmebusRows} | Auto-prune: 14d / 200 rows (emergency guard at 75%)`}
-                className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 dark:border-slate-700 dark:bg-slate-800"
+                className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/80"
               >
                 <span
                   className={cn(
-                    "h-2 w-2 rounded-full",
+                    "h-2 w-2 shrink-0 rounded-full",
                     dbStats.usagePercent >= 75
                       ? "bg-rose-500"
                       : dbStats.usagePercent >= 60
@@ -1969,11 +1925,6 @@ export function UnifiedDashboard({
           </div>
         </div>
       )}
-
-      <ExtensionDownloadModal
-        open={showExtensionModal}
-        onClose={() => setShowExtensionModal(false)}
-      />
     </div>
   );
 }

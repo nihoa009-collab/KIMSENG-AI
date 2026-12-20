@@ -7,7 +7,7 @@ import {
   scheduleAutoPruneIfNeeded,
   setAppState,
 } from "@/lib/db";
-import type { BoardingSheetAnnotations } from "@/types/boarding";
+import type { BoardingSheetAnnotations, SeatCheckInStatus } from "@/types/boarding";
 
 const BASE_RUNTIME_DIR =
   process.env.VERCEL === "1" ? path.join(os.tmpdir(), "ks-bot") : process.cwd();
@@ -35,12 +35,28 @@ export function sanitizeBoardingAnnotations(
   sheetKey: string,
   raw: Partial<BoardingSheetAnnotations> | null | undefined
 ): BoardingSheetAnnotations {
-  const checkedSeats: Record<string, boolean> = {};
-  if (raw?.checkedSeats && typeof raw.checkedSeats === "object") {
+  const seatStatuses: Record<string, SeatCheckInStatus> = {};
+  if (raw?.seatStatuses && typeof raw.seatStatuses === "object") {
+    for (const [seatLabel, status] of Object.entries(raw.seatStatuses).slice(0, MAX_CELL_KEYS)) {
+      if (
+        /^[A-Za-z0-9_-]{1,20}$/.test(seatLabel) &&
+        (status === "present" || status === "en_route" || status === "no_show")
+      ) {
+        seatStatuses[seatLabel] = status;
+      }
+    }
+  } else if (raw?.checkedSeats && typeof raw.checkedSeats === "object") {
     for (const [seatLabel, checked] of Object.entries(raw.checkedSeats).slice(0, MAX_CELL_KEYS)) {
       if (/^[A-Za-z0-9_-]{1,20}$/.test(seatLabel) && checked === true) {
-        checkedSeats[seatLabel] = true;
+        seatStatuses[seatLabel] = "present";
       }
+    }
+  }
+
+  const checkedSeats: Record<string, boolean> = {};
+  for (const [seatLabel, status] of Object.entries(seatStatuses)) {
+    if (status === "present") {
+      checkedSeats[seatLabel] = true;
     }
   }
 
@@ -60,6 +76,7 @@ export function sanitizeBoardingAnnotations(
     sheetKey,
     updatedAt: updatedAtRaw,
     checkedSeats,
+    seatStatuses,
     ...(driverNote ? { driverNote } : {}),
     ...(plateOverride ? { plateOverride } : {}),
     ...(cashOrTripNote ? { cashOrTripNote } : {}),
@@ -127,6 +144,7 @@ export async function saveBoardingSheetAnnotations(
 
   const next = sanitizeBoardingAnnotations(sheetKey, {
     checkedSeats: patch.checkedSeats,
+    seatStatuses: patch.seatStatuses,
     driverNote: patch.driverNote,
     plateOverride: patch.plateOverride,
     cashOrTripNote: patch.cashOrTripNote,

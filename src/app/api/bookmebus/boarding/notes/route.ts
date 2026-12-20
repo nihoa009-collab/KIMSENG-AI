@@ -1,3 +1,4 @@
+import { metric } from "@vercel/functions";
 import { connection, NextRequest, NextResponse } from "next/server";
 import {
   getBoardingSheetAnnotations,
@@ -43,18 +44,22 @@ export async function PUT(request: NextRequest) {
     );
   }
 
+  const startedAt = performance.now();
   try {
     const annotations = await saveBoardingSheetAnnotations(sheetKey, {
       checkedSeats: body?.checkedSeats,
+      seatStatuses: body?.seatStatuses,
       driverNote: body?.driverNote,
       plateOverride: body?.plateOverride,
       cashOrTripNote: body?.cashOrTripNote,
     });
+    metric("boarding.notes_saved", 1, { outcome: "success" });
     return NextResponse.json(
       { ok: true, annotations },
       { headers: NO_STORE_PRIVATE_HEADERS }
     );
   } catch (error) {
+    metric("boarding.notes_saved", 1, { outcome: "error" });
     return NextResponse.json(
       {
         ok: false,
@@ -62,5 +67,7 @@ export async function PUT(request: NextRequest) {
       },
       { status: 500, headers: NO_STORE_PRIVATE_HEADERS }
     );
+  } finally {
+    metric("boarding.notes_save_duration_ms", performance.now() - startedAt);
   }
 }

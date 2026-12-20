@@ -67,10 +67,13 @@ export interface BoardingGridResponse {
   fetchedAt: string;
 }
 
+export type SeatCheckInStatus = "present" | "en_route" | "no_show";
+
 export interface BoardingSheetAnnotations {
   sheetKey: string;
   updatedAt: string;
-  checkedSeats: Record<string, boolean>; // keys: seat label "1" .. "15"
+  checkedSeats: Record<string, boolean>; // keys: seat label "1" .. "15" (present === true)
+  seatStatuses?: Record<string, SeatCheckInStatus>;
   driverNote?: string;
   plateOverride?: string;
   cashOrTripNote?: string;

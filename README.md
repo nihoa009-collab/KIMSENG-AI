@@ -56,12 +56,14 @@ No manual portal switcher or format selector is needed. Pasting single, multi-bl
 | **Kimseng Ticket** (`Transaction ID` / `Ticket ID`, `Direction`, `Departure`, `Time`, `Seat Number`, `Channel:`, `By:`, `Tel:`) | `By: 12go Integration` → Agency **SUNWAY** (`8134`), Description `SUNWAY <Ticket ID>`; `By: SIMA EXPRESS` → Agency **SIMA** (`7599`), Description `SIMA <Ticket ID>`; `By: Memotechs Integration` → Agency **WOW NOW** (`8136`), Description `WOW NOW <Ticket ID>`; `Channel: Kimseng - WEB` → Agency **WEB KS** (`8135`), Description `WEB <Ticket ID>` | **BookMeBus** |
 | **redBus Notification** (`New Ticket Booked on redBus`, `Phone:`, `PNR:`) | Extracts `PNR` and client `Phone` (ignoring `Boarding Point Contact`), looks up bare numeric `<PNR>` on BookMeBus (without `R-`, since BookMeBus search does not match the `R-` prefix), and updates `contact_phone` via 3 direct HTTP calls (`~1.5s`) | **BookMeBus (Edit Phone)** |
 
-### 2. Execution Controls & Shortcuts
+### 2. Header Layout, Execution Controls & Shortcuts
+- **Streamlined 2-Tier Header (`src/components/unified-dashboard.tsx`):**
+  - Top row: `KS AI` + `Auto-Detect Booking Workspace` + subtitle on the left, with **`Kimseng`** stacked directly above **`BookMeBus`** login/switch cards in the top-right corner (matching widths, right-aligned `Switch`/`Login` buttons).
+  - Bottom strip: **`Boarding List`** toggle on the left, **`Neon DB` storage meter + `Prune`** on the right.
+  - Removed **`Show Browser Window`**, **`Dry Run (Check Seats Only)`**, **`Print Extension`**, and **`🔊 Lobby Voice`** from the main header — bookings now always execute live via fast headless REST API calls (`~1–2s`), while **Lobby Voice** remains reachable via the **`🔊 Announce`** shortcut inside the **Boarding List**.
 - **Execute Task** primary button:
   - **`Enter`** inside the input textarea immediately parses and executes the detected task(s).
   - **`Ctrl+Enter`** (`Cmd+Enter` on macOS) inserts a newline at the cursor without submitting.
-- **Dry Run (Check Seats Only):** Checks schedules and seat availability without submitting any real ticket or hold.
-- **Show Browser Window:** Unchecked = ultra-fast REST API execution (`~1–2s`); Checked = launches/reuses visible Playwright Chromium.
 
 ### 3. Kimseng Occupied Seat & Rejection Feedback (`src/lib/kimseng-bot.ts`, `src/components/booking-card.tsx`)
 Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or a booking rejection, KS BOT inspects `GET /api/booking/v1/{bookingId}` (`creator` + `passenger.phoneNumber`) and displays the holder inside **Occupied Seat Info**:
@@ -109,14 +111,15 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - **Auto-Fetched Driver Crew & Full BookMeBus Fields (`fetchBookMeBusBoardingGrid`):**
   - Extracts `driverSummary` (`Name (Phone)`) automatically from `attributes.trip_check_in.crews` alongside `plateNumber`, `channelBadge`, `bmbLegBadge`, `reservationBadgeCode`, `referenceCode`, `relatedSeats`, `passengerName`, primary + `secondaryPhone`, `email`, Phnom Penh formatted `Issued:` timestamp (`DD/MM/YYYY, hh:mm AM/PM`), `ticketType`, `fare`/`amount`, and untruncated `Pickup` + `Description`.
   - Polls every **3 seconds** (`LIVE_POLL_INTERVAL_MS = 3000`), sequentially (the next poll is scheduled only after the previous request finishes, so slow BookMeBus responses never overlap or arrive out of order; paused while the tab is hidden) and highlights real-time seat changes (`new_booking`, `seat_changed`, `info_updated`) alongside a built-in **Demo Mode** (`src/lib/boarding-demo-data.ts`) with simulated booking, update, and cancellation triggers.
-- **Synced Header Inputs, Per-Seat Check-Ins & 1-Click BookMeBus-Format A4 Printing (`🖨 Print A4`):**
-  - Eliminated the virtual stylus/ink drawing canvas (`boarding-ink-pad.tsx` removed) for clean native scrolling and text selection, replacing scratchpad handwriting with synced typed **Vehicle Plate No.**, **Driver Name & Phone**, and **Trip / Cash Remark** inputs alongside per-seat `✓` boarding checkmarks (`checkedSeats`).
+- **Synced Header Inputs, 3-Status Seat Check-In Menu & 1-Click BookMeBus-Format A4 Printing (`🖨 Print A4`):**
+  - Eliminated the virtual stylus/ink drawing canvas (`boarding-ink-pad.tsx` removed) for clean native scrolling and text selection, replacing scratchpad handwriting with synced typed **Vehicle Plate No.**, **Driver Name & Phone**, and **Trip / Cash Remark** inputs.
+  - **3-Status Seat Check-In Menu (`SeatStatusMenu`, `seatStatuses`):** Tapping any booked seat card/row (or its top-right status button) opens a vertical top-to-bottom Khmer menu with **`✓ បេន`** (green — boarded at station), **`○ ឡើងតាមផ្លូវ`** (sky-blue — en-route pickup), **`✕ មិនឃើញ`** (rose-red — missing/no-show), and **`↺ ដកចេញ`** (reset to unmarked). Edge-aware positioning keeps left/right columns and the bottom row free of clipping on mobile (`375px`). Selection updates the top-right status badge, soft card/row tint, live tally bar (`✓ បេន`, `○ ឡើងតាមផ្លូវ`, `✕ មិនឃើញ`), and **`🖨 Print A4`** (`[✓]` / `[○]` / `[✕]`) across all 3 views.
   - **`🖨 Print A4`** (`buildBoardingPrintHtml` + hidden iframe print) always prints a clean A4 portrait sheet in the white BookMeBus paper format (bold `Ticket type`, `Description`, and `Status`, matching Grid vs 15-row Table).
-- **Persistence & Auto-Prune (`GET`/`PUT /api/bookmebus/boarding/notes`, `src/lib/boarding-store.ts`, `src/lib/db.ts`):**
-  - Persists `checkedSeats`, `plateOverride`, `driverNote`, and `cashOrTripNote` in Neon Postgres `ks_app_state` under `boarding_sheet:<sheetKey>` (with local `data/boarding-sheets.json` fallback when running without Postgres) and automatically prunes expired `boarding_sheet:%` rows in `pruneDatabaseHistory`.
+- **Persistence, Custom Metrics & Auto-Prune (`GET`/`PUT /api/bookmebus/boarding/notes`, `src/lib/boarding-store.ts`, `src/lib/db.ts`):**
+  - Persists `seatStatuses` (backward-compatibly synced with `checkedSeats`), `plateOverride`, `driverNote`, and `cashOrTripNote` in Neon Postgres `ks_app_state` under `boarding_sheet:<sheetKey>` (with local `data/boarding-sheets.json` fallback when running without Postgres), emits Vercel Custom Metrics (`boarding.notes_saved`, `boarding.notes_save_duration_ms`), and automatically prunes expired `boarding_sheet:%` rows in `pruneDatabaseHistory`.
 
-### 8. Bilingual Lobby Boarding Voice Announcer — Khmer + English (`🔊 Lobby Voice`, `src/components/voice-announce-workspace.tsx`)
-- **Launch Paths:** Top header **`🔊 Lobby Voice`** category pill (`src/components/unified-dashboard.tsx`) and **`🔊 Announce`** 1-click trip launcher inside the **Live Passenger Boarding Sheet** (`src/components/boarding-workspace.tsx`).
+### 8. Bilingual Lobby Boarding Voice Announcer — Khmer + English (`🔊 Announce`, `src/components/voice-announce-workspace.tsx`)
+- **Launch Path:** **`🔊 Announce`** 1-click trip launcher inside the **Live Passenger Boarding Sheet** (`src/components/boarding-workspace.tsx`). *(Removed the duplicate top-header `🔊 Lobby Voice` button in the streamlined header redesign.)*
 - **Multi-Engine Natural Neural TTS + Broadcast PA Mastering:**
   - Supports **Google Gemini Neural TTS** (`gemini-2.5-flash-preview-tts` with `Kore` / `Aoede` / `Leda` / `Zephyr` / `Charon` / `Puck`, 24 kHz 16-bit WAV), **Microsoft Azure Neural Speech** (`km-KH-SreymomNeural` / `km-KH-PisethNeural` + `en-US-AvaMultilingualNeural`, 24 kHz 96 kbps MP3), **Vercel AI Gateway Speech** (`google/gemini-3.8-flash-tts`, `elevenlabs/eleven-multilingual-v2`, etc.), **Microsoft Edge Browser Natural Neural** auto-detection (`Sreymom` / `Piseth`), and an improved **PA-Boosted Standard** fallback.
   - Renders the full announcement (`1.5s` soft 3-note airport chime + `0.5s` pause + peak-normalized `Khmer` + `1.0s` pause + peak-normalized `English`) sample-accurately via `OfflineAudioContext` (`renderMasteredAnnouncementWav`) through a **Broadcast PA Mastering Chain** (`85 Hz` high-pass → `+3 dB` warmth → `+4.5 dB` 2.75 kHz presence EQ → `-0.9 dBFS` peak normalization → `4.5:1` compressor → **`PA Boost 165%` / `Loud Lobby 220%`** gain → brickwall limiter + `Math.tanh` soft-clipping) into a 24 kHz 16-bit `.wav` `Blob`.
@@ -158,8 +161,8 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 - **UI Components & Chrome Extension**
   - `src/app/page.tsx` & `src/components/portal-shell.tsx` — Entry shell & Suspense data loader
   - `src/app/boarding/page.tsx` — Standalone Live Printable Boarding Sheet route (`/boarding`)
-  - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, header auth pills, **Boarding List** & **🔊 Lobby Voice** view toggles, merged queue, and live tabs
-  - `src/components/boarding-workspace.tsx` — Live 15-seat boarding workspace (`🚐 Modern Grid`, `📄 BMB Original`, and `📋 Table (1–15)` views, BookMeBus-format **🖨 Print A4**, **🔊 Announce** shortcut, and 6s diff polling)
+  - `src/components/unified-dashboard.tsx` — Unified auto-detect input workspace, 2-tier header (`Kimseng` stacked above `BookMeBus` top-right, **Boarding List** & **Neon DB** bottom strip), merged queue, and live tabs
+  - `src/components/boarding-workspace.tsx` — Live 15-seat boarding workspace (`🚐 Modern Grid` with compact phone layout, `📄 BMB Original`, and `📋 Table (1–15)` views, 3-status seat menu `✓ បេន` / `○ ឡើងតាមផ្លូវ` / `✕ មិនឃើញ`, BookMeBus-format **🖨 Print A4**, **🔊 Announce** shortcut, and 3s sequential diff polling)
   - `src/components/voice-announce-workspace.tsx` — Bilingual Khmer + English Lobby PA voice announcer console, Web Audio airport chime, BookMeBus trip quick-fill, and live script editors
   - `src/components/booking-card.tsx` & `src/components/bookmebus-card.tsx` — Queue item cards, inline editors, and Occupied Seat Info panel
   - `src/components/driver-print-modal.tsx` — In-app 80mm Driver Print customization modal & live preview
@@ -190,7 +193,17 @@ Whenever a Kimseng booking hits an already-booked seat, a sold-out schedule, or 
 
 ---
 
-## Current Session Status (2026-12-16)
+## Current Session Status (2026-12-20)
+
+- **Streamlined KS AI 2-Tier Header (`src/components/unified-dashboard.tsx`):**
+  - Redesigned the header so **`Kimseng`** is stacked directly above **`BookMeBus`** in the top-right corner level with **`KS AI`**, with **`Boarding List`** (left) and the **`Neon DB` meter + `Prune`** (right) on the bottom strip after a subtle divider.
+  - Removed **`Show Browser Window`**, **`Dry Run (Check Seats Only)`**, **`Print Extension`**, and **`🔊 Lobby Voice`** from the main header (bookings always run via fast headless REST API calls; **Lobby Voice** stays accessible from **`🔊 Announce`** inside the Boarding List).
+  - **Neon Postgres (`neondb`) status:** UI-only change — **no Neon Postgres (`neondb`) schema or data migration required**.
+- **3-Status Seat Check-In Menu (`✓ បេន` | `○ ឡើងតាមផ្លូវ` | `✕ មិនឃើញ`) Across All Views & A4 Print:**
+  - Tapping any booked seat card/row (or its top-right status button) opens a vertical top-to-bottom Khmer menu (`SeatStatusMenu`) with **`✓ បេន`** (green), **`○ ឡើងតាមផ្លូវ`** (sky-blue), **`✕ មិនឃើញ`** (rose-red), and **`↺ ដកចេញ`** (reset). Smart edge positioning prevents horizontal/bottom clipping on mobile (`375px`).
+  - Syncs live badges, card/row tints, tally bars, and `🖨 Print A4` (`[✓]` / `[○]` / `[✕]`) across **`🚐 Modern Grid`** (desktop + compact phone), **`📄 BMB Original`**, and **`📋 Table (1–15)`**.
+  - Added Vercel Custom Metrics (`boarding.notes_saved`, `boarding.notes_save_duration_ms`) in `PUT /api/bookmebus/boarding/notes`.
+  - **Neon Postgres (`neondb`) status:** Verified live (`neondb`, `8,937,472` bytes / ~`8.52 MB` of 500 MB; tables `ks_app_state`, `ks_bookmebus_bookings`, `ks_kimseng_bookings`). `seatStatuses` persists inside the existing `ks_app_state.value` `JSONB` column under `boarding_sheet:<sheetKey>` with automatic backfill from legacy `checkedSeats`, so **no Neon Postgres (`neondb`) schema or data migration (`CREATE TABLE` / `ALTER TABLE`) is required**.
 
 - **`By: Memotechs Integration` → `WOW NOW` (`8136`) Auto-Mapping & Conflict Feedback:**
   - Mapped `By: Memotechs Integration` (and `Memotech` / `WOWNOW` / `WOW NOW` aliases) in `src/constants/bookmebus.ts` (`resolveBookMeBusAgency`) to BookMeBus Agency **`WOW NOW`** (`id: 8136`), automatically generating Description **`WOW NOW <Ticket ID>`** (with foreign phone numbers held via `012786000` and immediately updated to the passenger's international number).

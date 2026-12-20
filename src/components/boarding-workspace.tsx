@@ -19,6 +19,7 @@ import type {
   BoardingGridResponse,
   BoardingSeatData,
   BoardingSheetAnnotations,
+  SeatCheckInStatus,
   SeatDiffAlert,
 } from "@/types/boarding";
 import type { BookMeBusAuthStatus } from "@/types/bookmebus";
@@ -47,6 +48,150 @@ interface BoardingWorkspaceProps {
 const LIVE_POLL_INTERVAL_MS = 3000;
 const LOCAL_STORAGE_PREFIX = "ks_boarding_sheet_v1:";
 
+function normalizeSeatStatuses(
+  rawStatuses?: Record<string, SeatCheckInStatus>,
+  rawChecked?: Record<string, boolean>
+): Record<string, SeatCheckInStatus> {
+  const result: Record<string, SeatCheckInStatus> = {};
+  if (rawStatuses && typeof rawStatuses === "object") {
+    for (const [seatLabel, status] of Object.entries(rawStatuses)) {
+      if (status === "present" || status === "en_route" || status === "no_show") {
+        result[seatLabel] = status;
+      }
+    }
+    return result;
+  }
+  if (rawChecked && typeof rawChecked === "object") {
+    for (const [seatLabel, checked] of Object.entries(rawChecked)) {
+      if (checked === true) {
+        result[seatLabel] = "present";
+      }
+    }
+  }
+  return result;
+}
+
+function getSeatCheckStatus(
+  annotations: BoardingSheetAnnotations,
+  seatLabel: string
+): SeatCheckInStatus | null {
+  const explicit = annotations.seatStatuses?.[seatLabel];
+  if (explicit === "present" || explicit === "en_route" || explicit === "no_show") {
+    return explicit;
+  }
+  if (annotations.seatStatuses) {
+    return null;
+  }
+  return annotations.checkedSeats[seatLabel] ? "present" : null;
+}
+
+function getSeatStatusSymbol(status: SeatCheckInStatus | null): string {
+  if (status === "en_route") return "○";
+  if (status === "no_show") return "✕";
+  return "✓";
+}
+
+const SEAT_STATUS_OPTIONS: Array<{
+  value: SeatCheckInStatus;
+  symbol: string;
+  khmerLabel: string;
+}> = [
+  { value: "present", symbol: "✓", khmerLabel: "បេន" },
+  { value: "en_route", symbol: "○", khmerLabel: "ឡើងតាមផ្លូវ" },
+  { value: "no_show", symbol: "✕", khmerLabel: "មិនឃើញ" },
+];
+
+function SeatStatusMenu({
+  currentStatus,
+  positionClass,
+  onSelect,
+}: {
+  currentStatus: SeatCheckInStatus | null;
+  positionClass: string;
+  onSelect: (status: SeatCheckInStatus | null) => void;
+}) {
+  return (
+    <div
+      data-seat-status-menu="true"
+      onClick={(e) => e.stopPropagation()}
+      style={{
+        fontFamily:
+          '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif',
+      }}
+      className={cn(
+        "absolute z-50 flex min-w-[162px] flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 text-left shadow-xl ring-1 ring-black/5",
+        positionClass
+      )}
+    >
+      {SEAT_STATUS_OPTIONS.map((opt) => {
+        const isActive = currentStatus === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(opt.value);
+            }}
+            className={cn(
+              "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-semibold transition",
+              opt.value === "present"
+                ? isActive
+                  ? "bg-emerald-50 text-emerald-900"
+                  : "text-slate-800 hover:bg-emerald-50"
+                : opt.value === "en_route"
+                  ? isActive
+                    ? "bg-sky-50 text-sky-900"
+                    : "text-slate-800 hover:bg-sky-50"
+                  : isActive
+                    ? "bg-rose-50 text-rose-900"
+                    : "text-slate-800 hover:bg-rose-50"
+            )}
+          >
+            <span
+              className={cn(
+                "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[12px] font-bold leading-none",
+                opt.value === "present"
+                  ? isActive
+                    ? "bg-emerald-600 text-white"
+                    : "bg-emerald-100 text-emerald-700"
+                  : opt.value === "en_route"
+                    ? isActive
+                      ? "bg-sky-600 text-white"
+                      : "bg-sky-100 text-sky-700"
+                    : isActive
+                      ? "bg-rose-600 text-white"
+                      : "bg-rose-100 text-rose-700"
+              )}
+            >
+              {opt.symbol}
+            </span>
+            <span className="whitespace-nowrap">{opt.khmerLabel}</span>
+          </button>
+        );
+      })}
+      {currentStatus !== null && (
+        <>
+          <div className="my-0.5 border-t border-slate-100" />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+          >
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[12px] text-slate-600">
+              ↺
+            </span>
+            <span className="whitespace-nowrap">ដកចេញ</span>
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function readLocalAnnotations(sheetKey: string): BoardingSheetAnnotations | null {
   if (!sheetKey || typeof window === "undefined") return null;
   try {
@@ -54,10 +199,16 @@ function readLocalAnnotations(sheetKey: string): BoardingSheetAnnotations | null
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<BoardingSheetAnnotations>;
     if (!parsed || typeof parsed !== "object") return null;
+    const seatStatuses = normalizeSeatStatuses(parsed.seatStatuses, parsed.checkedSeats);
+    const checkedSeats: Record<string, boolean> = {};
+    for (const [seatLabel, status] of Object.entries(seatStatuses)) {
+      if (status === "present") checkedSeats[seatLabel] = true;
+    }
     return {
       sheetKey,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
-      checkedSeats: parsed.checkedSeats ?? {},
+      checkedSeats,
+      seatStatuses,
       ...(typeof parsed.driverNote === "string" && parsed.driverNote ? { driverNote: parsed.driverNote } : {}),
       ...(typeof parsed.plateOverride === "string" && parsed.plateOverride
         ? { plateOverride: parsed.plateOverride }
@@ -129,7 +280,15 @@ function buildBoardingPrintHtml(params: {
   const bookedSeats = allSeats.filter((s) => s.status !== "blank");
   const paidCount = bookedSeats.filter((s) => s.status === "paid").length;
   const holdCount = bookedSeats.filter((s) => s.status === "on_hold").length;
-  const boardedCount = bookedSeats.filter((s) => Boolean(annotations.checkedSeats[s.label])).length;
+  const presentCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "present"
+  ).length;
+  const enRouteCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "en_route"
+  ).length;
+  const noShowCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "no_show"
+  ).length;
   const blankCount = allSeats.length - bookedSeats.length;
 
   const effectivePlate = annotations.plateOverride?.trim() || grid.plateNumber || "—";
@@ -150,10 +309,18 @@ function buildBoardingPrintHtml(params: {
     const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
     const issuedByText = [seat.issuer, seat.createdAt].filter(Boolean).join(" ");
     const fareText = seat.amount ? `$${seat.amount}` : seat.fare ? `$${seat.fare}` : "";
-    const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+    const checkStatus = getSeatCheckStatus(annotations, seat.label);
+    const printCheckBox =
+      checkStatus === "present"
+        ? "[✓]"
+        : checkStatus === "en_route"
+          ? "[○]"
+          : checkStatus === "no_show"
+            ? "[✕]"
+            : "[ ]";
     const showPickupBadge = seat.isRequestPickup || Boolean(pickupText);
 
-    return { phones, pickupText, issuedByText, fareText, isChecked, showPickupBadge };
+    return { phones, pickupText, issuedByText, fareText, checkStatus, printCheckBox, showPickupBadge };
   };
 
   let bodyMarkup = "";
@@ -172,15 +339,23 @@ function buildBoardingPrintHtml(params: {
             </tr>
           `;
         }
-        const { phones, pickupText, issuedByText, fareText, isChecked, showPickupBadge } =
+        const { phones, pickupText, issuedByText, fareText, checkStatus, printCheckBox, showPickupBadge } =
           renderSeatMeta(seat);
+        const rowCheckClass =
+          checkStatus === "present"
+            ? "checked-row"
+            : checkStatus === "en_route"
+              ? "en-route-row"
+              : checkStatus === "no_show"
+                ? "no-show-row"
+                : "";
         const chanBadge = seat.bmbLegBadge
           ? `<span class="chan">${escapeHtml(seat.bmbLegBadge)}</span>`
           : "";
         const pickupBadge = showPickupBadge ? `<span class="chan">Pickup</span>` : "";
 
         return `
-          <tr class="${isChecked ? "checked-row" : ""}">
+          <tr class="${rowCheckClass}">
             <td class="c-seat"><span class="seat-num">${escapeHtml(seat.label)}</span></td>
             <td class="c-res">
               <div class="badge-line">${chanBadge}${pickupBadge} <span class="bold">${escapeHtml(
@@ -206,7 +381,7 @@ function buildBoardingPrintHtml(params: {
                 seat.reservationStatusText || seat.status
               )}</span>
             </td>
-            <td class="c-check">${isChecked ? "[✓]" : "[ ]"}</td>
+            <td class="c-check">${printCheckBox}</td>
           </tr>
         `;
       })
@@ -247,10 +422,18 @@ function buildBoardingPrintHtml(params: {
               `;
             }
 
-            const { phones, pickupText, issuedByText, fareText, isChecked, showPickupBadge } =
+            const { phones, pickupText, issuedByText, fareText, checkStatus, printCheckBox, showPickupBadge } =
               renderSeatMeta(seat);
+            const cardCheckClass =
+              checkStatus === "present"
+                ? "checked"
+                : checkStatus === "en_route"
+                  ? "en-route"
+                  : checkStatus === "no_show"
+                    ? "no-show"
+                    : "";
             return `
-              <div class="seat-card ${isChecked ? "checked" : ""}">
+              <div class="seat-card ${cardCheckClass}">
                 <div class="seat-top">
                   <div class="seat-id">
                     <span class="seat-num">${escapeHtml(seat.label)}</span>
@@ -259,7 +442,7 @@ function buildBoardingPrintHtml(params: {
                   </div>
                   <div class="seat-right">
                     ${seat.reservationBadgeCode ? `<span class="res-code">${escapeHtml(seat.reservationBadgeCode)}</span>` : ""}
-                    <span class="check-box">${isChecked ? "[✓]" : "[ ]"}</span>
+                    <span class="check-box">${printCheckBox}</span>
                   </div>
                 </div>
                 <div class="line-val">👤 ${escapeHtml(seat.passengerName)}</div>
@@ -354,6 +537,8 @@ function buildBoardingPrintHtml(params: {
       break-inside: avoid;
     }
     .seat-card.checked { background: #f0fdf4; }
+    .seat-card.en-route { background: #f0f9ff; }
+    .seat-card.no-show { background: #fff1f2; }
     .seat-top {
       display: flex;
       justify-content: space-between;
@@ -406,6 +591,8 @@ function buildBoardingPrintHtml(params: {
     .manifest-table th { background: #f5f5f5; font-weight: 700; font-size: 8.8px; color: #333; }
     .manifest-table tr { page-break-inside: avoid; break-inside: avoid; }
     .checked-row td { background: #f0fdf4; }
+    .en-route-row td { background: #f0f9ff; }
+    .no-show-row td { background: #fff1f2; }
     .blank-row td { background: #f9f9f9; color: #777; }
     .c-seat, .c-status, .c-check { text-align: center !important; }
     .c-check { font-family: monospace; font-weight: 700; }
@@ -421,7 +608,9 @@ function buildBoardingPrintHtml(params: {
     ${tripRemark ? `<div class="bmb-meta">Remark: <strong>${escapeHtml(tripRemark)}</strong></div>` : ""}
     <div class="tally-line">Booked: ${bookedSeats.length}/${allSeats.length} • Paid: ${paidCount}${
       holdCount > 0 ? ` • Hold: ${holdCount}` : ""
-    } • Boarded ✓: ${boardedCount}/${bookedSeats.length} • Blank: ${blankCount}</div>
+    } • ✓ បេន: ${presentCount}/${bookedSeats.length}${
+      enRouteCount > 0 ? ` • ○ ឡើងតាមផ្លូវ: ${enRouteCount}` : ""
+    }${noShowCount > 0 ? ` • ✕ មិនឃើញ: ${noShowCount}` : ""} • Blank: ${blankCount}</div>
   </div>
   <div class="sub-bar">
     <div>
@@ -901,27 +1090,67 @@ function BoardingSheetSurface({
     return () => window.clearTimeout(timer);
   }, [hasPendingSaveRef, localUpdatedAtRef, remoteAnnotationsSignal, sheetKey]);
 
-  const handleToggleCheckedSeat = useCallback(
-    (seatLabel: string) => {
+  const [openMenuSeat, setOpenMenuSeat] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openMenuSeat) return;
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest("[data-seat-menu-root]")) return;
+      setOpenMenuSeat(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenuSeat(null);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenuSeat]);
+
+  const handleSelectSeatStatus = useCallback(
+    (seatLabel: string, status: SeatCheckInStatus | null) => {
       setAnnotations((prev) => {
-        const nextChecked = { ...prev.checkedSeats };
-        if (nextChecked[seatLabel]) {
-          delete nextChecked[seatLabel];
+        const nextStatuses = normalizeSeatStatuses(prev.seatStatuses, prev.checkedSeats);
+        if (status === null) {
+          delete nextStatuses[seatLabel];
         } else {
-          nextChecked[seatLabel] = true;
+          nextStatuses[seatLabel] = status;
+        }
+        const nextChecked: Record<string, boolean> = {};
+        for (const [label, st] of Object.entries(nextStatuses)) {
+          if (st === "present") nextChecked[label] = true;
         }
         const next: BoardingSheetAnnotations = {
           ...prev,
           sheetKey,
           updatedAt: new Date().toISOString(),
           checkedSeats: nextChecked,
+          seatStatuses: nextStatuses,
         };
         persistAnnotations(next);
         return next;
       });
+      setOpenMenuSeat(null);
     },
     [persistAnnotations, sheetKey]
   );
+
+  const handleSeatCardClick = useCallback((e: React.MouseEvent, seat: BoardingSeatData) => {
+    if (seat.status === "blank") return;
+    const target = e.target;
+    if (target instanceof Element && target.closest("a, button, input, select, textarea, [data-seat-status-menu]")) {
+      return;
+    }
+    if (typeof window !== "undefined" && window.getSelection()?.toString().trim()) {
+      return;
+    }
+    setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
+  }, []);
 
   const handleHeaderFieldChange = useCallback(
     (field: "plateOverride" | "driverNote" | "cashOrTripNote", value: string) => {
@@ -948,7 +1177,15 @@ function BoardingSheetSurface({
   const paidCount = bookedSeats.filter((s) => s.status === "paid").length;
   const holdCount = bookedSeats.filter((s) => s.status === "on_hold").length;
   const blankSeatsCount = allSeats.filter((s) => s.status === "blank").length;
-  const boardedCount = bookedSeats.filter((s) => Boolean(annotations.checkedSeats[s.label])).length;
+  const presentCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "present"
+  ).length;
+  const enRouteCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "en_route"
+  ).length;
+  const noShowCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "no_show"
+  ).length;
   const sortedManifestSeats = useMemo(
     () => [...allSeats].sort((a, b) => compareSeatLabels(a.label, b.label)),
     [allSeats]
@@ -997,8 +1234,18 @@ function BoardingSheetSurface({
                 </span>
               )}
               <span className="rounded border border-[#b7e2c1] bg-[#dcfce7] px-2 py-0.5 font-semibold text-[#166534]">
-                Boarded ✓: {boardedCount}/{bookedSeats.length}
+                ✓ បេន: {presentCount}/{bookedSeats.length}
               </span>
+              {enRouteCount > 0 && (
+                <span className="rounded border border-[#7dd3fc] bg-[#e0f2fe] px-2 py-0.5 font-semibold text-[#075985]">
+                  ○ ឡើងតាមផ្លូវ: {enRouteCount}
+                </span>
+              )}
+              {noShowCount > 0 && (
+                <span className="rounded border border-[#fda4af] bg-[#ffe4e6] px-2 py-0.5 font-semibold text-[#9f1239]">
+                  ✕ មិនឃើញ: {noShowCount}
+                </span>
+              )}
               <span className="rounded border border-[#dddddd] bg-white px-2 py-0.5 font-semibold text-[#666666]">
                 Blank: {blankSeatsCount}
               </span>
@@ -1097,7 +1344,13 @@ function BoardingSheetSurface({
                 }
 
                 const cellKey = `seat:${seat.label}`;
-                const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+                const checkStatus = getSeatCheckStatus(annotations, seat.label);
+                const isMenuOpen = openMenuSeat === seat.label;
+                const openUpward = grid.cells.length > 2 && rowIndex >= grid.cells.length - 1;
+                const menuPosClass = cn(
+                  colIndex >= 2 ? "right-1" : "left-1",
+                  openUpward ? "bottom-8" : "top-9"
+                );
                 const alert = alerts[seat.label];
                 const phones = [seat.phone, seat.secondaryPhone].filter(Boolean).join(" / ");
                 const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
@@ -1115,9 +1368,19 @@ function BoardingSheetSurface({
                 return (
                   <div
                     key={cellKey}
+                    data-seat-menu-root={isMenuOpen ? "true" : undefined}
+                    onClick={(e) => handleSeatCardClick(e, seat)}
                     className={cn(
                       "relative flex min-h-[245px] select-text flex-col border-r border-b border-[#dddddd] p-3 text-[16px] leading-[1.45] text-[#333333]",
-                      isChecked ? "bg-[#f0fdf4]" : "bg-white",
+                      seat.status !== "blank" && "cursor-pointer",
+                      isMenuOpen && "z-30",
+                      checkStatus === "present"
+                        ? "bg-[#f0fdf4]"
+                        : checkStatus === "en_route"
+                          ? "bg-[#f0f9ff]"
+                          : checkStatus === "no_show"
+                            ? "bg-[#fff1f2]"
+                            : "bg-white",
                       alert?.kind === "new_booking"
                         ? "ring-2 ring-inset ring-emerald-500"
                         : alert?.kind === "seat_changed"
@@ -1127,6 +1390,13 @@ function BoardingSheetSurface({
                             : ""
                     )}
                   >
+                    {isMenuOpen && seat.status !== "blank" && (
+                      <SeatStatusMenu
+                        currentStatus={checkStatus}
+                        positionClass={menuPosClass}
+                        onSelect={(status) => handleSelectSeatStatus(seat.label, status)}
+                      />
+                    )}
                     {/* Cell Top Bar */}
                     <div className="mb-1.5 flex items-center justify-between gap-1 border-b border-[#eeeeee] pb-1.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -1166,16 +1436,23 @@ function BoardingSheetSurface({
                         {seat.status !== "blank" && (
                           <button
                             type="button"
-                            onClick={() => handleToggleCheckedSeat(seat.label)}
-                            title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
+                            }}
+                            title="Select passenger status"
                             className={cn(
                               "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border text-[14px] font-bold transition",
-                              isChecked
+                              checkStatus === "present"
                                 ? "border-[#16a34a] bg-[#16a34a] text-white"
-                                : "border-[#cccccc] bg-white text-[#cccccc] hover:border-[#16a34a] hover:text-[#16a34a]"
+                                : checkStatus === "en_route"
+                                  ? "border-[#0284c7] bg-[#0284c7] text-white"
+                                  : checkStatus === "no_show"
+                                    ? "border-[#e11d48] bg-[#e11d48] text-white"
+                                    : "border-[#cccccc] bg-white text-[#cccccc] hover:border-[#16a34a] hover:text-[#16a34a]"
                             )}
                           >
-                            ✓
+                            {getSeatStatusSymbol(checkStatus)}
                           </button>
                         )}
                       </div>
@@ -1344,8 +1621,18 @@ function BoardingSheetSurface({
             </span>
           )}
           <span className="rounded-md bg-emerald-100 px-2 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200">
-            Boarded ✓: {boardedCount}/{bookedSeats.length}
+            ✓ បេន: {presentCount}/{bookedSeats.length}
           </span>
+          {enRouteCount > 0 && (
+            <span className="rounded-md bg-sky-100 px-2 py-1 font-semibold text-sky-800 dark:bg-sky-950/80 dark:text-sky-200">
+              ○ ឡើងតាមផ្លូវ: {enRouteCount}
+            </span>
+          )}
+          {noShowCount > 0 && (
+            <span className="rounded-md bg-rose-100 px-2 py-1 font-semibold text-rose-800 dark:bg-rose-950/80 dark:text-rose-200">
+              ✕ មិនឃើញ: {noShowCount}
+            </span>
+          )}
           <span className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
             Blank: {blankSeatsCount}
           </span>
@@ -1409,8 +1696,10 @@ function BoardingSheetSurface({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {sortedManifestSeats.map((seat) => {
-                  const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+                {sortedManifestSeats.map((seat, idx) => {
+                  const checkStatus = getSeatCheckStatus(annotations, seat.label);
+                  const isMenuOpen = openMenuSeat === seat.label;
+                  const openUpward = sortedManifestSeats.length > 3 && idx >= sortedManifestSeats.length - 2;
                   const alert = alerts[seat.label];
                   const phones = [seat.phone, seat.secondaryPhone].filter(Boolean).join(" / ");
                   const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
@@ -1423,18 +1712,24 @@ function BoardingSheetSurface({
                   return (
                     <tr
                       key={`row:${seat.label}`}
+                      onClick={(e) => handleSeatCardClick(e, seat)}
                       className={cn(
+                        seat.status !== "blank" && "cursor-pointer",
                         alert?.kind === "new_booking"
                           ? "bg-emerald-100"
                           : alert?.kind === "seat_changed"
                             ? "bg-amber-100"
                             : alert?.kind === "info_updated"
                               ? "bg-sky-100"
-                              : isChecked
+                              : checkStatus === "present"
                                 ? "bg-emerald-50"
-                                : seat.status === "blank"
-                                  ? "bg-slate-50 text-slate-400"
-                                  : "bg-white"
+                                : checkStatus === "en_route"
+                                  ? "bg-sky-50"
+                                  : checkStatus === "no_show"
+                                    ? "bg-rose-50"
+                                    : seat.status === "blank"
+                                      ? "bg-slate-50 text-slate-400"
+                                      : "bg-white"
                       )}
                     >
                       <td className="px-2.5 py-2 text-center align-top">
@@ -1572,20 +1867,37 @@ function BoardingSheetSurface({
                             </span>
                           </td>
 
-                          <td className="px-2.5 py-2 text-center align-top">
+                          <td
+                            data-seat-menu-root={isMenuOpen ? "true" : undefined}
+                            className="relative px-2.5 py-2 text-center align-top"
+                          >
                             <button
                               type="button"
-                              onClick={() => handleToggleCheckedSeat(seat.label)}
-                              title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
+                              }}
+                              title="Select passenger status"
                               className={cn(
                                 "inline-flex h-8 w-8 items-center justify-center rounded-md border text-[15.5px] font-bold transition",
-                                isChecked
+                                checkStatus === "present"
                                   ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                                  : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                                  : checkStatus === "en_route"
+                                    ? "border-sky-600 bg-sky-600 text-white shadow-sm"
+                                    : checkStatus === "no_show"
+                                      ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                                      : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
                               )}
                             >
-                              ✓
+                              {getSeatStatusSymbol(checkStatus)}
                             </button>
+                            {isMenuOpen && (
+                              <SeatStatusMenu
+                                currentStatus={checkStatus}
+                                positionClass={cn("right-1", openUpward ? "bottom-full mb-1" : "top-full mt-1")}
+                                onSelect={(status) => handleSelectSeatStatus(seat.label, status)}
+                              />
+                            )}
                           </td>
                         </>
                       )}
@@ -1642,7 +1954,13 @@ function BoardingSheetSurface({
                 }
 
                 const cellKey = `seat:${seat.label}`;
-                const isChecked = Boolean(annotations.checkedSeats[seat.label]);
+                const checkStatus = getSeatCheckStatus(annotations, seat.label);
+                const isMenuOpen = openMenuSeat === seat.label;
+                const openUpward = grid.cells.length > 2 && rowIndex >= grid.cells.length - 1;
+                const menuPosClass = cn(
+                  colIndex >= 2 ? "right-1" : "left-1",
+                  openUpward ? "bottom-8" : "top-8"
+                );
                 const alert = alerts[seat.label];
                 const phones = [seat.phone, seat.secondaryPhone].filter(Boolean).join(" / ");
                 const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
@@ -1655,19 +1973,34 @@ function BoardingSheetSurface({
                 return (
                   <div
                     key={cellKey}
+                    data-seat-menu-root={isMenuOpen ? "true" : undefined}
+                    onClick={(e) => handleSeatCardClick(e, seat)}
                     className={cn(
                       "relative flex min-h-[112px] flex-col rounded-lg border text-slate-900 shadow-sm transition-shadow lg:min-h-[255px] lg:rounded-xl",
+                      seat.status !== "blank" && "cursor-pointer",
+                      isMenuOpen && "z-30",
                       alert?.kind === "new_booking"
                         ? "border-emerald-500 bg-white ring-2 ring-emerald-400/70"
                         : alert?.kind === "seat_changed"
                           ? "border-amber-500 bg-white ring-2 ring-amber-400/80"
                           : alert?.kind === "info_updated"
                             ? "border-sky-400 bg-white ring-2 ring-sky-300/60"
-                            : isChecked
+                            : checkStatus === "present"
                               ? "border-emerald-400 bg-emerald-50"
-                              : "border-slate-300 bg-white"
+                              : checkStatus === "en_route"
+                                ? "border-sky-400 bg-sky-50"
+                                : checkStatus === "no_show"
+                                  ? "border-rose-400 bg-rose-50"
+                                  : "border-slate-300 bg-white"
                     )}
                   >
+                    {isMenuOpen && seat.status !== "blank" && (
+                      <SeatStatusMenu
+                        currentStatus={checkStatus}
+                        positionClass={menuPosClass}
+                        onSelect={(status) => handleSelectSeatStatus(seat.label, status)}
+                      />
+                    )}
                     {/* Compact phone view (< lg): seat, status, phone, ticket type, issuer, full description */}
                     <div className="flex flex-1 select-text flex-col gap-0.5 p-1 text-[10px] leading-tight lg:hidden">
                       <div className="flex items-center justify-between gap-0.5">
@@ -1695,15 +2028,23 @@ function BoardingSheetSurface({
                         {seat.status !== "blank" && (
                           <button
                             type="button"
-                            onClick={() => handleToggleCheckedSeat(seat.label)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
+                            }}
+                            title="Select passenger status"
                             className={cn(
                               "relative z-20 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[11px] font-bold",
-                              isChecked
+                              checkStatus === "present"
                                 ? "border-emerald-600 bg-emerald-600 text-white"
-                                : "border-slate-300 bg-white text-slate-400"
+                                : checkStatus === "en_route"
+                                  ? "border-sky-600 bg-sky-600 text-white"
+                                  : checkStatus === "no_show"
+                                    ? "border-rose-600 bg-rose-600 text-white"
+                                    : "border-slate-300 bg-white text-slate-400"
                             )}
                           >
-                            ✓
+                            {getSeatStatusSymbol(checkStatus)}
                           </button>
                         )}
                       </div>
@@ -1780,16 +2121,23 @@ function BoardingSheetSurface({
 
                         <button
                           type="button"
-                          onClick={() => handleToggleCheckedSeat(seat.label)}
-                          title={isChecked ? "Unmark boarded" : "Mark passenger boarded"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuSeat((prev) => (prev === seat.label ? null : seat.label));
+                          }}
+                          title="Select passenger status"
                           className={cn(
                             "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[14.5px] font-bold transition",
-                            isChecked
+                            checkStatus === "present"
                               ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
-                              : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                              : checkStatus === "en_route"
+                                ? "border-sky-600 bg-sky-600 text-white shadow-sm"
+                                : checkStatus === "no_show"
+                                  ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                                  : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
                           )}
                         >
-                          ✓
+                          {getSeatStatusSymbol(checkStatus)}
                         </button>
                       </div>
 
