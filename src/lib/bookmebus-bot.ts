@@ -9,11 +9,29 @@ import {
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
 import {
+  ensureMonthlyBoardingCleanup,
+  getBoardingGridSnapshot,
+  getCachedRouteTemplateTrips,
+  getSavedDayTrips,
+  mergeDepartedGridWithSnapshot,
+  saveBoardingGridSnapshotIfChanged,
+  saveDayTripsIfChanged,
+  saveRouteTemplateTrips,
+} from "@/lib/boarding-store";
+import {
   buildBookMeBusSellTicketsUrl,
   buildBookMeBusSellTicketsUrlFromLiveRow,
   classifyPhone,
 } from "@/lib/bookmebus-parser";
-import { deleteAppState, getAppState, isDatabaseConfigured, setAppState } from "@/lib/db";
+import {
+  deleteAppState,
+  getAppState,
+  getCurrentPhnomPenhIsoDate,
+  getCurrentPhnomPenhMinutes,
+  getCurrentPhnomPenhYearMonth,
+  isDatabaseConfigured,
+  setAppState,
+} from "@/lib/db";
 import { isValidDeviceId } from "@/lib/device-session";
 import { extractDriverPrintInfo, type BookMeBusPrintData } from "@/lib/driver-print";
 import { normalizeDepartureTime } from "@/lib/parser";
@@ -853,6 +871,7 @@ async function editReservationDescriptionHttp(
   ok: boolean;
   authExpired?: boolean;
   notFound?: boolean;
+  lockedByBookMeBus?: boolean;
   error?: string;
 }> {
   const editUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(
@@ -866,6 +885,14 @@ async function editReservationDescriptionHttp(
 
   if (isAuthRedirectOrDenied(editRes)) {
     return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  }
+
+  if (editRes.status >= 300 && editRes.status < 400) {
+    return {
+      ok: false,
+      lockedByBookMeBus: true,
+      error: "BookMeBus locked editing for this reservation.",
+    };
   }
 
   if (editRes.status === 404) {
@@ -965,6 +992,7 @@ function extractReservationTokenFromUrl(url?: string): string | null {
 export interface UpdateReservationDescriptionResult {
   ok: boolean;
   authenticated: boolean;
+  lockedByBookMeBus?: boolean;
   reservationNumber: string;
   description: string;
   durationMs: number;
@@ -1047,6 +1075,7 @@ export async function updateBookMeBusReservationDescription(params: {
       return {
         ok: false,
         authenticated: true,
+        ...(directResult.lockedByBookMeBus ? { lockedByBookMeBus: true } : {}),
         reservationNumber: pnrDigits,
         description: nextDescription,
         durationMs: Date.now() - startedAt,
@@ -1101,6 +1130,7 @@ export async function updateBookMeBusReservationDescription(params: {
     return {
       ok: false,
       authenticated: fallbackResult.authenticated,
+      ...(fallbackResult.lockedByBookMeBus ? { lockedByBookMeBus: true } : {}),
       reservationNumber: pnrDigits,
       description: nextDescription,
       durationMs,
@@ -2604,8 +2634,56 @@ function mapRawCellToBoardingSeat(
   };
 }
 
+function parseDepartureMinutes(timeStr: string): number {
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return 9999;
+  let hour = Number(m[1]) % 12;
+  if (m[3].toUpperCase() === "PM") hour += 12;
+  return hour * 60 + Number(m[2]);
+}
+
+function getTomorrowBookMeBusDate(todayIso: string): string {
+  const [y, m, d] = todayIso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + 1));
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const yyyy = dt.getUTCFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+function mapRawTripsToBoardingOptions(rawTrips: BmbTripResult[]): BoardingTripOption[] {
+  return rawTrips
+    .map((trip): BoardingTripOption | null => {
+      const attrs = trip.attributes;
+      if (!attrs) return null;
+      const stopTimes = attrs.stop_times ?? [];
+      const tId = Number(attrs.trip_id ?? trip.id);
+      const fStop = Number(attrs.from_stop_id ?? stopTimes[0]?.stop_id ?? stopTimes[0]?.stop?.id);
+      const tStop = Number(
+        attrs.to_stop_id ??
+          stopTimes[stopTimes.length - 1]?.stop_id ??
+          stopTimes[stopTimes.length - 1]?.stop?.id
+      );
+      if (!Number.isFinite(tId) || !Number.isFinite(fStop) || !Number.isFinite(tStop)) {
+        return null;
+      }
+      return {
+        tripId: tId,
+        fromStopId: fStop,
+        toStopId: tStop,
+        departureTime: getTripDepartureTime(trip) || "—",
+        vehicleName: attrs.vehicle_type?.name || "VIP VAN",
+        departureOver: Boolean(attrs.departure_over),
+        serviceAvailable: attrs.service_available !== false,
+      };
+    })
+    .filter((t): t is BoardingTripOption => t !== null);
+}
+
 /**
  * Fetches live BookMeBus trips and 2D seat layout for a route/date/departure (for Tablet Boarding Sheet).
+ * Retains departed trips and occupied seat snapshots for the current calendar month (Asia/Phnom_Penh)
+ * and erases finished months automatically.
  */
 export async function fetchBookMeBusBoardingGrid(params: {
   originId: number;
@@ -2654,9 +2732,77 @@ export async function fetchBookMeBusBoardingGrid(params: {
     return emptyResponse(true, false, "Invalid date format (expected DD/MM/YYYY).");
   }
 
+  await ensureMonthlyBoardingCleanup();
+  const currentYearMonth = getCurrentPhnomPenhYearMonth();
+  const todayIso = getCurrentPhnomPenhIsoDate();
+  const nowMinutes = getCurrentPhnomPenhMinutes();
+  const requestedYearMonth = isoDate.slice(0, 7);
+
+  if (requestedYearMonth < currentYearMonth) {
+    return emptyResponse(
+      true,
+      true,
+      `Boarding lists for ${requestedYearMonth} were erased at month-end. Saved sheets are kept for ${currentYearMonth}.`
+    );
+  }
+
+  const isPastOrToday = isoDate <= todayIso;
+  const isPastDay = isoDate < todayIso;
+
+  const tryBuildSnapshotResponse = async (
+    tripsList: BoardingTripOption[],
+    chosenTrip: BoardingTripOption | null,
+    authenticated: boolean
+  ): Promise<BoardingGridResponse | null> => {
+    if (!chosenTrip) return null;
+    const snapKey = `bmb:${isoDate}:${originId}:${destinationId}:${chosenTrip.tripId}`;
+    const snap = await getBoardingGridSnapshot(snapKey);
+    if (!snap) return null;
+    return {
+      ok: true,
+      authenticated,
+      originId,
+      destinationId,
+      originName,
+      destinationName,
+      bookmebusDate,
+      isoDate,
+      trips: tripsList,
+      selectedTrip: chosenTrip,
+      vehicleType: snap.vehicleType || chosenTrip.vehicleName || "VIP VAN",
+      plateNumber: snap.plateNumber,
+      driverSummary: snap.driverSummary,
+      checkInState: snap.checkInState,
+      rows: snap.rows,
+      cols: snap.cols,
+      cells: snap.cells,
+      sellTicketsUrl,
+      departureListUrl: `${BOOKMEBUS_BASE_URL}/en/admin/reservation_departure_lists?trip_id=${chosenTrip.tripId}&from_stop_id=${chosenTrip.fromStopId}&to_stop_id=${chosenTrip.toStopId}&on_date=${isoDate}&cur_code=usd`,
+      fetchedAt,
+    };
+  };
+
+  const selectTripFromList = (list: BoardingTripOption[]): BoardingTripOption | null => {
+    if (list.length === 0) return null;
+    const normalizedHintTime = departureTime ? normalizeDepartureTime(departureTime) : "";
+    return (
+      (tripId ? list.find((t) => t.tripId === tripId) : undefined) ??
+      (normalizedHintTime ? list.find((t) => t.departureTime === normalizedHintTime) : undefined) ??
+      list.find((t) => !t.departureOver && t.serviceAvailable) ??
+      list[list.length - 1] ??
+      list[0]
+    );
+  };
+
   const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
   const auth = await ensureSession(deviceId);
   if (!auth.ok) {
+    if (isPastOrToday) {
+      const savedDayTrips = await getSavedDayTrips(isoDate, originId, destinationId);
+      const fallbackTrip = selectTripFromList(savedDayTrips);
+      const snapRes = await tryBuildSnapshotResponse(savedDayTrips, fallbackTrip, false);
+      if (snapRes) return snapRes;
+    }
     return emptyResponse(false, false, auth.message);
   }
 
@@ -2680,6 +2826,15 @@ export async function fetchBookMeBusBoardingGrid(params: {
       clearCachedSession(scopeKey);
       const refreshed = await refreshSessionOrRelogin(session, deviceId);
       if (!refreshed.ok) {
+        if (isPastOrToday) {
+          const savedDayTrips = await getSavedDayTrips(isoDate, originId, destinationId);
+          const snapRes = await tryBuildSnapshotResponse(
+            savedDayTrips,
+            selectTripFromList(savedDayTrips),
+            false
+          );
+          if (snapRes) return snapRes;
+        }
         return emptyResponse(false, false, refreshed.message);
       }
       session = refreshed.session;
@@ -2693,39 +2848,83 @@ export async function fetchBookMeBusBoardingGrid(params: {
       });
     }
 
-    if (!tripsRes.ok) {
+    let liveTrips: BoardingTripOption[] = [];
+    if (tripsRes.ok) {
+      const tripsRaw = (await tripsRes.json()) as BmbTripResult[] | { data?: BmbTripResult[] };
+      const rawTrips = Array.isArray(tripsRaw) ? tripsRaw : (tripsRaw.data ?? []);
+      liveTrips = mapRawTripsToBoardingOptions(rawTrips);
+    } else if (!isPastOrToday) {
       return emptyResponse(true, false, `Failed to load BookMeBus trips (HTTP ${tripsRes.status}).`);
     }
 
-    const tripsRaw = (await tripsRes.json()) as BmbTripResult[] | { data?: BmbTripResult[] };
-    const rawTrips = Array.isArray(tripsRaw) ? tripsRaw : (tripsRaw.data ?? []);
-
-    const trips: BoardingTripOption[] = rawTrips
-      .map((trip): BoardingTripOption | null => {
-        const attrs = trip.attributes;
-        if (!attrs) return null;
-        const stopTimes = attrs.stop_times ?? [];
-        const tId = Number(attrs.trip_id ?? trip.id);
-        const fStop = Number(attrs.from_stop_id ?? stopTimes[0]?.stop_id ?? stopTimes[0]?.stop?.id);
-        const tStop = Number(
-          attrs.to_stop_id ??
-            stopTimes[stopTimes.length - 1]?.stop_id ??
-            stopTimes[stopTimes.length - 1]?.stop?.id
-        );
-        if (!Number.isFinite(tId) || !Number.isFinite(fStop) || !Number.isFinite(tStop)) {
-          return null;
+    let trips: BoardingTripOption[] = [];
+    if (isPastOrToday) {
+      const savedDayTrips = await getSavedDayTrips(isoDate, originId, destinationId);
+      let templateTrips = await getCachedRouteTemplateTrips(
+        currentYearMonth,
+        originId,
+        destinationId
+      );
+      if (!templateTrips) {
+        const tomorrowDate = getTomorrowBookMeBusDate(todayIso);
+        const templateUrl = `${BOOKMEBUS_BASE_URL}/admin/lite_trip_availabilities.json?on_date=${encodeURIComponent(
+          tomorrowDate
+        )}&origin_id=${originId}&destination_id=${destinationId}&cur_code=usd&round_trip=false`;
+        try {
+          const templateRes = await fetch(templateUrl, {
+            headers: {
+              Cookie: cookieHeader(session.cookies),
+              Accept: "application/json",
+            },
+            redirect: "manual",
+            signal: AbortSignal.timeout(10000),
+          });
+          if (templateRes.ok) {
+            const templateRaw = (await templateRes.json()) as
+              | BmbTripResult[]
+              | { data?: BmbTripResult[] };
+            const rawTpl = Array.isArray(templateRaw) ? templateRaw : (templateRaw.data ?? []);
+            const mappedTpl = mapRawTripsToBoardingOptions(rawTpl);
+            if (mappedTpl.length > 0) {
+              templateTrips = mappedTpl;
+              await saveRouteTemplateTrips(currentYearMonth, originId, destinationId, mappedTpl);
+            }
+          }
+        } catch {
+          // ignore template fetch failures and use savedDayTrips + liveTrips
         }
-        return {
-          tripId: tId,
-          fromStopId: fStop,
-          toStopId: tStop,
-          departureTime: getTripDepartureTime(trip) || "—",
-          vehicleName: attrs.vehicle_type?.name || "VIP VAN",
-          departureOver: Boolean(attrs.departure_over),
-          serviceAvailable: attrs.service_available !== false,
-        };
-      })
-      .filter((t): t is BoardingTripOption => t !== null);
+      }
+
+      const mergedById = new Map<number, BoardingTripOption>();
+      for (const t of templateTrips ?? []) {
+        mergedById.set(t.tripId, { ...t, departureOver: true });
+      }
+      for (const t of savedDayTrips) {
+        const depMins = parseDepartureMinutes(t.departureTime);
+        mergedById.set(t.tripId, {
+          ...t,
+          departureOver: isPastDay || t.departureOver || (isoDate === todayIso && depMins <= nowMinutes),
+        });
+      }
+      for (const t of liveTrips) {
+        const depMins = parseDepartureMinutes(t.departureTime);
+        mergedById.set(t.tripId, {
+          ...t,
+          departureOver: isPastDay || t.departureOver || (isoDate === todayIso && depMins <= nowMinutes),
+        });
+      }
+
+      trips = Array.from(mergedById.values()).sort(
+        (a, b) => parseDepartureMinutes(a.departureTime) - parseDepartureMinutes(b.departureTime)
+      );
+      if (trips.length > 0) {
+        await saveDayTripsIfChanged(isoDate, originId, destinationId, trips);
+      }
+    } else {
+      trips = [...liveTrips].sort(
+        (a, b) => parseDepartureMinutes(a.departureTime) - parseDepartureMinutes(b.departureTime)
+      );
+    }
 
     if (trips.length === 0) {
       return emptyResponse(
@@ -2735,14 +2934,12 @@ export async function fetchBookMeBusBoardingGrid(params: {
       );
     }
 
-    const normalizedHintTime = departureTime ? normalizeDepartureTime(departureTime) : "";
-    const selectedTrip =
-      (tripId ? trips.find((t) => t.tripId === tripId) : undefined) ??
-      (normalizedHintTime
-        ? trips.find((t) => t.departureTime === normalizedHintTime)
-        : undefined) ??
-      trips.find((t) => !t.departureOver && t.serviceAvailable) ??
-      trips[0];
+    const selectedTrip = selectTripFromList(trips)!;
+    const sheetKey = `bmb:${isoDate}:${originId}:${destinationId}:${selectedTrip.tripId}`;
+    const isDeparted =
+      isPastDay ||
+      selectedTrip.departureOver ||
+      (isoDate === todayIso && parseDepartureMinutes(selectedTrip.departureTime) <= nowMinutes);
 
     const layoutUrl = `${BOOKMEBUS_BASE_URL}/admin/seat_layouts.json?trip_id=${selectedTrip.tripId}&from_stop_id=${selectedTrip.fromStopId}&to_stop_id=${selectedTrip.toStopId}&on_date=${isoDate}&show_all_stops=true&trip_check_in=1`;
 
@@ -2760,6 +2957,8 @@ export async function fetchBookMeBusBoardingGrid(params: {
       clearCachedSession(scopeKey);
       const refreshed = await refreshSessionOrRelogin(session, deviceId);
       if (!refreshed.ok) {
+        const snapRes = await tryBuildSnapshotResponse(trips, selectedTrip, false);
+        if (snapRes) return snapRes;
         return emptyResponse(false, false, refreshed.message);
       }
       session = refreshed.session;
@@ -2775,6 +2974,8 @@ export async function fetchBookMeBusBoardingGrid(params: {
     }
 
     if (!layoutRes.ok) {
+      const snapRes = await tryBuildSnapshotResponse(trips, selectedTrip, true);
+      if (snapRes) return snapRes;
       return {
         ...emptyResponse(
           true,
@@ -2803,7 +3004,7 @@ export async function fetchBookMeBusBoardingGrid(params: {
 
     const departureListUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservation_departure_lists?trip_id=${selectedTrip.tripId}&from_stop_id=${selectedTrip.fromStopId}&to_stop_id=${selectedTrip.toStopId}&on_date=${isoDate}&cur_code=usd`;
 
-    return {
+    const liveGrid: BoardingGridResponse = {
       ok: true,
       authenticated: true,
       originId,
@@ -2825,7 +3026,27 @@ export async function fetchBookMeBusBoardingGrid(params: {
       departureListUrl,
       fetchedAt,
     };
+
+    let finalGrid = liveGrid;
+    if (isDeparted) {
+      const snapshot = await getBoardingGridSnapshot(sheetKey);
+      if (snapshot) {
+        finalGrid = mergeDepartedGridWithSnapshot(liveGrid, snapshot);
+      }
+    }
+
+    await saveBoardingGridSnapshotIfChanged(sheetKey, finalGrid).catch(() => undefined);
+    return finalGrid;
   } catch (error) {
+    if (isPastOrToday) {
+      const savedDayTrips = await getSavedDayTrips(isoDate, originId, destinationId).catch(() => []);
+      const snapRes = await tryBuildSnapshotResponse(
+        savedDayTrips,
+        selectTripFromList(savedDayTrips),
+        true
+      ).catch(() => null);
+      if (snapRes) return snapRes;
+    }
     return emptyResponse(
       true,
       false,

@@ -1042,8 +1042,8 @@ export function UnifiedDashboard({
       const mb = nextStats ? (nextStats.usedBytes / (1024 * 1024)).toFixed(1) : "?";
       setBannerInfo(
         deletedTotal > 0
-          ? `Pruned ${deletedTotal} old finished booking(s). Neon DB: ${mb} MB / 500 MB.`
-          : `Neon DB is already clean (${mb} MB / 500 MB).`
+          ? `Pruned ${deletedTotal} old finished booking(s). Neon DB: ${mb} MB / 1024 MB.`
+          : `Neon DB is already clean (${mb} MB / 1024 MB).`
       );
     } catch (error) {
       setBannerError(
@@ -1198,7 +1198,7 @@ export function UnifiedDashboard({
             {/* Neon DB Storage Meter + Manual Prune */}
             {dbStats?.configured && (
               <div
-                title={`Kimseng rows: ${dbStats.kimsengRows} | BookMeBus rows: ${dbStats.bookmebusRows} | Auto-prune: 14d / 200 rows (emergency guard at 75%)`}
+                title={`Kimseng rows: ${dbStats.kimsengRows} | BookMeBus rows: ${dbStats.bookmebusRows} | Auto-prune: 14d / 200 rows; Boarding lists kept for current month & erased at month-end (emergency guard at 75% of 1 GB)`}
                 className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs dark:border-slate-700 dark:bg-slate-800/80"
               >
                 <span
@@ -1216,7 +1216,7 @@ export function UnifiedDashboard({
                   <span className="font-mono font-semibold">
                     {(dbStats.usedBytes / (1024 * 1024)).toFixed(1)} MB
                   </span>
-                  <span className="text-slate-400"> / 500 MB</span>
+                  <span className="text-slate-400"> / 1024 MB</span>
                 </span>
                 <button
                   type="button"

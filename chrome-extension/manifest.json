@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "KS Express — 80mm Driver Ticket Print",
-  "version": "1.2.12",
-  "description": "80mm Driver Print modal (bold phone & Khmer wait location) and Khmer Wait Words autocomplete for Kim Seng Express BookMeBus.",
+  "version": "1.2.13",
+  "description": "80mm Driver Print modal (bold phone & Khmer wait location) and Khmer Wait Words helper for Kim Seng Express BookMeBus & KS AI.",
   "icons": {
     "16": "icon16.png",
     "48": "icon48.png",
@@ -10,7 +10,12 @@
   },
   "content_scripts": [
     {
-      "matches": ["https://kimsengexpress.bookmebus.com/*"],
+      "matches": [
+        "https://kimsengexpress.bookmebus.com/*",
+        "https://kimseng-ai.vercel.app/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
       "css": ["styles.css"],
       "run_at": "document_idle"
     },
@@ -21,7 +26,12 @@
       "run_at": "document_start"
     },
     {
-      "matches": ["https://kimsengexpress.bookmebus.com/*"],
+      "matches": [
+        "https://kimsengexpress.bookmebus.com/*",
+        "https://kimseng-ai.vercel.app/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
       "js": ["description-autocomplete.js"],
       "world": "MAIN",
       "run_at": "document_idle"

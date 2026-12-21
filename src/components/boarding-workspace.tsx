@@ -184,17 +184,58 @@ function SeatStatusMenu({
   );
 }
 
+interface KsKhmerSuggestHandle {
+  element: HTMLElement;
+  refresh: () => void;
+  destroy: () => void;
+}
+
+declare global {
+  interface Window {
+    __ksKhmerSuggest?: {
+      mountInlinePanel: (
+        textarea: HTMLTextAreaElement,
+        options?: { maxRows?: number; onValueChange?: () => void }
+      ) => KsKhmerSuggestHandle;
+    };
+  }
+}
+
 const KHMER_BATTAMBANG_FONT_FAMILY =
   '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif';
 
-const LONG_PRESS_DURATION_MS = 380;
-const DOUBLE_TAP_WINDOW_MS = 320;
-const MOVE_CANCEL_PX = 10;
+const DOUBLE_TAP_WINDOW_MS = 450;
+const TAP_MOVE_CANCEL_PX = 18;
 
 type SaveSeatDescriptionFn = (
   seat: BoardingSeatData,
   nextDescription: string
-) => Promise<{ ok: boolean; message?: string }>;
+) => Promise<{ ok: boolean; lockedByBookMeBus?: boolean; message?: string }>;
+
+function getSeatOverrideKey(seat: BoardingSeatData): string {
+  const normalizedNumber = seat.reservationNumber.replace(/^R-/i, "").trim();
+  return normalizedNumber ? `res:${normalizedNumber}` : `seat:${seat.label}`;
+}
+
+function getEffectiveSeatDescription(
+  seat: BoardingSeatData,
+  annotations: BoardingSheetAnnotations
+): string {
+  const overrides = annotations.descriptionOverrides;
+  if (overrides) {
+    const normalizedNumber = seat.reservationNumber.replace(/^R-/i, "").trim();
+    if (
+      normalizedNumber &&
+      Object.prototype.hasOwnProperty.call(overrides, `res:${normalizedNumber}`)
+    ) {
+      return overrides[`res:${normalizedNumber}`] ?? "";
+    }
+    if (Object.prototype.hasOwnProperty.call(overrides, `seat:${seat.label}`)) {
+      return overrides[`seat:${seat.label}`] ?? "";
+    }
+  }
+  return seat.description;
+}
 
 function computeClientSeatFingerprint(seat: BoardingSeatData, nextDescription: string): string {
   return [
@@ -209,91 +250,38 @@ function computeClientSeatFingerprint(seat: BoardingSeatData, nextDescription: s
   ].join("|");
 }
 
-function SeatNumberHoldBadge({
+function SeatNumberBadge({
   label,
   className,
-  onLongPress,
+  onOpenDetail,
 }: {
   label: string;
   className: string;
-  onLongPress: (seatLabel: string) => void;
+  onOpenDetail: (seatLabel: string) => void;
 }) {
-  const timerRef = useRef<number | null>(null);
-  const startPosRef = useRef<{ x: number; y: number } | null>(null);
-  const [holding, setHolding] = useState(false);
-
-  const cancelHold = useCallback(() => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    startPosRef.current = null;
-    setHolding(false);
-  }, []);
-
-  useEffect(() => cancelHold, [cancelHold]);
-
   return (
-    <span
-      role="button"
-      tabIndex={0}
-      data-seat-number-hold="true"
-      title="Hold seat number for full passenger details"
-      aria-label={`Seat ${label} — hold for full details`}
-      style={{ WebkitTouchCallout: "none" }}
-      onPointerDown={(e) => {
-        if (e.pointerType === "mouse" && e.button !== 0) return;
+    <button
+      type="button"
+      data-seat-number-btn="true"
+      title="Tap or click seat number for full passenger details"
+      aria-label={`Seat ${label} — view full details`}
+      onClick={(e) => {
         e.stopPropagation();
-        cancelHold();
-        startPosRef.current = { x: e.clientX, y: e.clientY };
-        setHolding(true);
-        timerRef.current = window.setTimeout(() => {
-          timerRef.current = null;
-          startPosRef.current = null;
-          setHolding(false);
-          if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
-            try {
-              navigator.vibrate(15);
-            } catch {
-              // ignore vibration errors
-            }
-          }
-          onLongPress(label);
-        }, LONG_PRESS_DURATION_MS);
-      }}
-      onPointerMove={(e) => {
-        const start = startPosRef.current;
-        if (!start) return;
-        if (
-          Math.abs(e.clientX - start.x) > MOVE_CANCEL_PX ||
-          Math.abs(e.clientY - start.y) > MOVE_CANCEL_PX
-        ) {
-          cancelHold();
-        }
-      }}
-      onPointerUp={cancelHold}
-      onPointerCancel={cancelHold}
-      onPointerLeave={cancelHold}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onLongPress(label);
-        }
+        onOpenDetail(label);
       }}
       className={cn(
-        "cursor-pointer select-none touch-manipulation transition-transform",
-        holding && "scale-110 ring-2 ring-blue-300 ring-offset-1",
+        "cursor-pointer select-none touch-manipulation transition hover:brightness-110 active:scale-95",
         className
       )}
     >
       {label}
-    </span>
+    </button>
   );
 }
 
 function EditableSeatDescription({
   seat,
+  effectiveDescription,
   variant,
   isEditing,
   onStartEdit,
@@ -301,23 +289,27 @@ function EditableSeatDescription({
   onSave,
 }: {
   seat: BoardingSeatData;
+  effectiveDescription: string;
   variant: "modern_mobile" | "modern_desktop" | "bmb" | "table" | "modal";
   isEditing: boolean;
   onStartEdit: () => void;
   onCancelEdit: () => void;
   onSave: SaveSeatDescriptionFn;
 }) {
-  const [draft, setDraft] = useState(seat.description);
+  const [draft, setDraft] = useState(effectiveDescription);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const editorWrapRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const suggestHostRef = useRef<HTMLDivElement | null>(null);
   const lastTapRef = useRef<number>(0);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number; pointerType: string } | null>(null);
   const canEdit = seat.status !== "blank" && Boolean(seat.reservationNumber || seat.reservationUrl);
 
   useEffect(() => {
-    if (!isEditing) return;
+    if (!isEditing || variant !== "modal") return;
     const frame = window.requestAnimationFrame(() => {
+      editorWrapRef.current?.scrollIntoView({ block: "nearest" });
       const el = textareaRef.current;
       if (el) {
         el.focus();
@@ -325,29 +317,60 @@ function EditableSeatDescription({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [isEditing]);
+  }, [isEditing, variant]);
+
+  useEffect(() => {
+    if (!isEditing || variant !== "modal") return;
+    let handle: KsKhmerSuggestHandle | null = null;
+    const tryMount = () => {
+      if (handle) return;
+      const ta = textareaRef.current;
+      const host = suggestHostRef.current;
+      const api = typeof window !== "undefined" ? window.__ksKhmerSuggest : undefined;
+      if (!ta || !host || !api?.mountInlinePanel) return;
+      host.innerHTML = "";
+      handle = api.mountInlinePanel(ta, {
+        maxRows: 3,
+        onValueChange: () => {
+          setDraft(ta.value);
+        },
+      });
+      host.appendChild(handle.element);
+      window.requestAnimationFrame(() => {
+        handle?.refresh();
+      });
+    };
+    tryMount();
+    window.addEventListener("ks-khmer-suggest-ready", tryMount);
+    return () => {
+      window.removeEventListener("ks-khmer-suggest-ready", tryMount);
+      if (handle) {
+        handle.destroy();
+        handle = null;
+      }
+    };
+  }, [isEditing, variant]);
 
   const beginEdit = () => {
-    setDraft(seat.description);
-    setError(null);
+    if (variant === "modal") {
+      setDraft(effectiveDescription);
+      setError(null);
+    }
     onStartEdit();
   };
 
-  const handleTriggerTouchStart = (e: React.TouchEvent) => {
-    const touch = e.touches[0];
-    if (!touch) return;
-    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  const handlePointerDown = (e: React.PointerEvent) => {
+    pointerStartRef.current = { x: e.clientX, y: e.clientY, pointerType: e.pointerType };
   };
 
-  const handleTriggerTouchEnd = (e: React.TouchEvent) => {
-    if (!canEdit) return;
-    const start = touchStartRef.current;
-    const touch = e.changedTouches[0];
-    touchStartRef.current = null;
-    if (start && touch) {
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!canEdit || e.pointerType === "mouse") return;
+    const start = pointerStartRef.current;
+    pointerStartRef.current = null;
+    if (start) {
       if (
-        Math.abs(touch.clientX - start.x) > MOVE_CANCEL_PX ||
-        Math.abs(touch.clientY - start.y) > MOVE_CANCEL_PX
+        Math.abs(e.clientX - start.x) > TAP_MOVE_CANCEL_PX ||
+        Math.abs(e.clientY - start.y) > TAP_MOVE_CANCEL_PX
       ) {
         return;
       }
@@ -377,24 +400,21 @@ function EditableSeatDescription({
     }
   };
 
-  if (isEditing) {
-    const compact = variant === "modern_mobile";
+  if (isEditing && variant === "modal") {
     return (
       <div
+        ref={editorWrapRef}
         data-seat-desc-editor="true"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className={cn(
-          "relative z-20 rounded-md border border-amber-400 bg-amber-50 p-1.5 shadow-sm",
-          variant === "modern_desktop" && "mt-1",
-          variant === "bmb" && "mt-0.5",
-          variant === "modal" && "p-2.5"
-        )}
+        className="relative z-20 rounded-xl border border-amber-400 bg-amber-50 p-2.5 shadow-sm"
       >
         <textarea
           ref={textareaRef}
+          name="description"
+          data-ks-desc-inline="true"
           value={draft}
-          rows={variant === "modal" ? 4 : compact ? 3 : 2}
+          rows={4}
           disabled={saving}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -410,22 +430,18 @@ function EditableSeatDescription({
           }}
           placeholder="Type description..."
           style={{ fontFamily: KHMER_BATTAMBANG_FONT_FAMILY }}
-          className={cn(
-            "w-full resize-y rounded border border-amber-300 bg-white px-2 py-1 text-[16px] leading-snug text-slate-950 focus:border-blue-500 focus:outline-none disabled:opacity-60 lg:text-[14px]",
-            variant === "modal" && "min-h-[96px] text-[16px] lg:text-[16px]"
-          )}
+          className="min-h-[96px] w-full resize-y rounded-lg border border-amber-300 bg-white px-3 py-2 text-[16px] leading-snug text-slate-950 focus:border-blue-500 focus:outline-none disabled:opacity-60"
         />
+        <div ref={suggestHostRef} className="mt-2" />
         {error && (
-          <div className="mt-1 rounded bg-rose-100 px-1.5 py-0.5 text-[11px] font-semibold text-rose-800">
+          <div className="mt-2 rounded bg-rose-100 px-2 py-1 text-[12px] font-semibold text-rose-800">
             {error}
           </div>
         )}
-        <div className="mt-1 flex flex-wrap items-center justify-end gap-1">
-          {!compact && (
-            <span className="mr-auto text-[10.5px] text-slate-500">
-              Enter save • Esc cancel
-            </span>
-          )}
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-1.5">
+          <span className="mr-auto text-[11px] text-slate-600">
+            Enter save • Shift+Enter newline • Tab autocomplete • Esc cancel
+          </span>
           <button
             type="button"
             disabled={saving}
@@ -433,7 +449,7 @@ function EditableSeatDescription({
               e.stopPropagation();
               onCancelEdit();
             }}
-            className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            className="rounded-md border border-slate-300 bg-white px-3 py-1 text-[12px] font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
           >
             Cancel
           </button>
@@ -444,7 +460,7 @@ function EditableSeatDescription({
               e.stopPropagation();
               void handleSave();
             }}
-            className="rounded bg-blue-600 px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-blue-700 disabled:opacity-50"
+            className="rounded-md bg-blue-600 px-3.5 py-1 text-[12px] font-bold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {saving ? "Saving..." : "Save"}
           </button>
@@ -455,32 +471,43 @@ function EditableSeatDescription({
 
   const interactiveProps = canEdit
     ? {
+        onMouseDown: (e: React.MouseEvent) => {
+          if (e.detail >= 2) e.preventDefault();
+        },
         onDoubleClick: (e: React.MouseEvent) => {
           e.stopPropagation();
           beginEdit();
         },
-        onTouchStart: handleTriggerTouchStart,
-        onTouchEnd: handleTriggerTouchEnd,
+        onPointerDown: handlePointerDown,
+        onPointerUp: handlePointerUp,
         title: "Double-click / double-tap to edit description",
       }
     : {};
 
-  if (!seat.description) {
+  if (!effectiveDescription) {
     if (!canEdit) return null;
     if (variant === "modal") {
       return (
         <div
           {...interactiveProps}
+          onClick={(e) => {
+            e.stopPropagation();
+            beginEdit();
+          }}
           style={{ fontFamily: KHMER_BATTAMBANG_FONT_FAMILY }}
           className="cursor-pointer touch-manipulation rounded-lg border border-dashed border-amber-300 bg-amber-50/50 px-3 py-3 text-[15px] italic text-slate-500 transition hover:bg-amber-50"
         >
-          No description yet — double-click or tap Edit to add one.
+          No description yet — tap or click here to add one.
         </div>
       );
     }
     return (
       <div
         {...interactiveProps}
+        onClick={(e) => {
+          e.stopPropagation();
+          beginEdit();
+        }}
         className={cn(
           "cursor-pointer select-text touch-manipulation rounded border border-dashed border-transparent text-slate-400 transition hover:border-amber-300 hover:bg-amber-50/70 hover:text-slate-600",
           variant === "modern_mobile"
@@ -490,14 +517,14 @@ function EditableSeatDescription({
               : "mt-1 px-2 py-0.5 text-[11.5px] italic"
         )}
       >
-        {variant === "modern_mobile" ? "+ Note" : "+ Double-click to add description"}
+        {variant === "modern_mobile" ? "+ Note" : "+ Add description"}
       </div>
     );
   }
 
   if (variant === "bmb") {
     const multilineDesc =
-      seat.description.includes("\n") || seat.description.length > 22;
+      effectiveDescription.includes("\n") || effectiveDescription.length > 22;
     return (
       <div
         {...interactiveProps}
@@ -508,11 +535,11 @@ function EditableSeatDescription({
       >
         <span className="italic text-[#777777]">Description:</span>
         {multilineDesc ? (
-          <div className="font-bold text-[#111111]">{seat.description}</div>
+          <div className="font-bold text-[#111111]">{effectiveDescription}</div>
         ) : (
           <>
             {" "}
-            <span className="font-bold text-[#111111]">{seat.description}</span>
+            <span className="font-bold text-[#111111]">{effectiveDescription}</span>
           </>
         )}
       </div>
@@ -529,7 +556,7 @@ function EditableSeatDescription({
           canEdit && "cursor-pointer touch-manipulation active:bg-amber-100"
         )}
       >
-        {seat.description}
+        {effectiveDescription}
       </div>
     );
   }
@@ -544,7 +571,7 @@ function EditableSeatDescription({
           canEdit && "cursor-pointer touch-manipulation hover:ring-1 hover:ring-amber-300"
         )}
       >
-        {seat.description}
+        {effectiveDescription}
       </div>
     );
   }
@@ -559,7 +586,7 @@ function EditableSeatDescription({
           canEdit && "cursor-pointer touch-manipulation hover:ring-1 hover:ring-amber-400"
         )}
       >
-        {seat.description}
+        {effectiveDescription}
       </div>
     );
   }
@@ -573,13 +600,14 @@ function EditableSeatDescription({
         canEdit && "cursor-pointer touch-manipulation hover:ring-1 hover:ring-amber-300"
       )}
     >
-      {seat.description}
+      {effectiveDescription}
     </div>
   );
 }
 
 function SeatDetailModal({
   seat,
+  effectiveDescription,
   grid,
   effectivePlate,
   effectiveDriver,
@@ -592,6 +620,7 @@ function SeatDetailModal({
   onClose,
 }: {
   seat: BoardingSeatData;
+  effectiveDescription: string;
   grid: BoardingGridResponse;
   effectivePlate: string;
   effectiveDriver: string;
@@ -604,6 +633,7 @@ function SeatDetailModal({
   onClose: () => void;
 }) {
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
+  const backdropPointerDownRef = useRef(false);
   const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
   const fareText = seat.amount ? `$${seat.amount}` : seat.fare ? `$${seat.fare}` : "";
   const canEdit = seat.status !== "blank" && Boolean(seat.reservationNumber || seat.reservationUrl);
@@ -618,15 +648,52 @@ function SeatDetailModal({
     }
   };
 
+  const descriptionSectionEl = (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="text-[11.5px] font-bold uppercase tracking-wide text-slate-500">
+          Description (Synced to BookMeBus)
+        </span>
+        {canEdit && !isEditingDesc && (
+          <button
+            type="button"
+            onClick={onStartEditDesc}
+            className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[12px] font-bold text-amber-900 hover:bg-amber-100"
+          >
+            ✎ Edit
+          </button>
+        )}
+      </div>
+      <EditableSeatDescription
+        key={`${seat.label}:${isEditingDesc ? "edit" : "view"}`}
+        seat={seat}
+        effectiveDescription={effectiveDescription}
+        variant="modal"
+        isEditing={isEditingDesc}
+        onStartEdit={onStartEditDesc}
+        onCancelEdit={onCancelEditDesc}
+        onSave={onSaveDescription}
+      />
+    </div>
+  );
+
   return (
     <div
       data-seat-detail-modal="true"
-      onClick={onClose}
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && backdropPointerDownRef.current) {
+          backdropPointerDownRef.current = false;
+          onClose();
+        }
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-2 backdrop-blur-[1px] sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl"
+        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl"
       >
         {/* Modal Header */}
         <div className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 sm:px-5 sm:py-4">
@@ -738,6 +805,9 @@ function SeatDetailModal({
                   </button>
                 )}
               </div>
+
+              {/* Description Editor brought to top while editing so textarea + Khmer chips are immediately visible */}
+              {isEditingDesc && descriptionSectionEl}
 
               {/* Passenger & Reservation Info Grid */}
               <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3.5 text-[15px] sm:grid-cols-2">
@@ -874,31 +944,7 @@ function SeatDetailModal({
               )}
 
               {/* Large Editable Description Box */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[11.5px] font-bold uppercase tracking-wide text-slate-500">
-                    Description (Synced to BookMeBus)
-                  </span>
-                  {canEdit && !isEditingDesc && (
-                    <button
-                      type="button"
-                      onClick={onStartEditDesc}
-                      className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[12px] font-bold text-amber-900 hover:bg-amber-100"
-                    >
-                      ✎ Edit
-                    </button>
-                  )}
-                </div>
-                <EditableSeatDescription
-                  key={`${seat.label}:${isEditingDesc ? "edit" : "view"}`}
-                  seat={seat}
-                  variant="modal"
-                  isEditing={isEditingDesc}
-                  onStartEdit={onStartEditDesc}
-                  onCancelEdit={onCancelEditDesc}
-                  onSave={onSaveDescription}
-                />
-              </div>
+              {!isEditingDesc && descriptionSectionEl}
             </>
           )}
         </div>
@@ -919,11 +965,20 @@ function readLocalAnnotations(sheetKey: string): BoardingSheetAnnotations | null
     for (const [seatLabel, status] of Object.entries(seatStatuses)) {
       if (status === "present") checkedSeats[seatLabel] = true;
     }
+    const descriptionOverrides: Record<string, string> = {};
+    if (parsed.descriptionOverrides && typeof parsed.descriptionOverrides === "object") {
+      for (const [k, v] of Object.entries(parsed.descriptionOverrides)) {
+        if (/^(?:res|seat):[A-Za-z0-9_-]{1,32}$/.test(k) && typeof v === "string") {
+          descriptionOverrides[k] = v;
+        }
+      }
+    }
     return {
       sheetKey,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : "",
       checkedSeats,
       seatStatuses,
+      ...(Object.keys(descriptionOverrides).length > 0 ? { descriptionOverrides } : {}),
       ...(typeof parsed.driverNote === "string" && parsed.driverNote ? { driverNote: parsed.driverNote } : {}),
       ...(typeof parsed.plateOverride === "string" && parsed.plateOverride
         ? { plateOverride: parsed.plateOverride }
@@ -934,6 +989,35 @@ function readLocalAnnotations(sheetKey: string): BoardingSheetAnnotations | null
     };
   } catch {
     return null;
+  }
+}
+
+function pruneExpiredLocalAnnotations(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Phnom_Penh",
+      year: "numeric",
+      month: "2-digit",
+    }).formatToParts(new Date());
+    const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+    const month = parts.find((p) => p.type === "month")?.value ?? "01";
+    const currentYearMonth = `${year}-${month}`;
+
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i++) {
+      const k = window.localStorage.key(i);
+      if (!k || !k.startsWith(LOCAL_STORAGE_PREFIX)) continue;
+      const m = k.match(/bmb:(\d{4}-\d{2})-/);
+      if (m?.[1] && m[1] < currentYearMonth) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      window.localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -1024,6 +1108,7 @@ function buildBoardingPrintHtml(params: {
     const pickupText = [seat.pickupAddress, seat.pickupNote].filter(Boolean).join(" • ");
     const issuedByText = [seat.issuer, seat.createdAt].filter(Boolean).join(" ");
     const fareText = seat.amount ? `$${seat.amount}` : seat.fare ? `$${seat.fare}` : "";
+    const effectiveDesc = getEffectiveSeatDescription(seat, annotations);
     const checkStatus = getSeatCheckStatus(annotations, seat.label);
     const printCheckBox =
       checkStatus === "present"
@@ -1035,7 +1120,16 @@ function buildBoardingPrintHtml(params: {
             : "[ ]";
     const showPickupBadge = seat.isRequestPickup || Boolean(pickupText);
 
-    return { phones, pickupText, issuedByText, fareText, checkStatus, printCheckBox, showPickupBadge };
+    return {
+      phones,
+      pickupText,
+      issuedByText,
+      fareText,
+      effectiveDesc,
+      checkStatus,
+      printCheckBox,
+      showPickupBadge,
+    };
   };
 
   let bodyMarkup = "";
@@ -1054,8 +1148,16 @@ function buildBoardingPrintHtml(params: {
             </tr>
           `;
         }
-        const { phones, pickupText, issuedByText, fareText, checkStatus, printCheckBox, showPickupBadge } =
-          renderSeatMeta(seat);
+        const {
+          phones,
+          pickupText,
+          issuedByText,
+          fareText,
+          effectiveDesc,
+          checkStatus,
+          printCheckBox,
+          showPickupBadge,
+        } = renderSeatMeta(seat);
         const rowCheckClass =
           checkStatus === "present"
             ? "checked-row"
@@ -1089,7 +1191,7 @@ function buildBoardingPrintHtml(params: {
             </td>
             <td class="c-note">
               ${pickupText ? `<div class="desc-line"><span class="lbl">Pickup:</span> ${escapeHtml(pickupText)}</div>` : ""}
-              ${seat.description ? `<div class="desc-line"><span class="lbl">Description:</span> <span class="bold">${escapeHtml(seat.description)}</span></div>` : ""}
+              ${effectiveDesc ? `<div class="desc-line"><span class="lbl">Description:</span> <span class="bold">${escapeHtml(effectiveDesc)}</span></div>` : ""}
             </td>
             <td class="c-status">
               <span class="status-pill ${seat.status === "on_hold" ? "hold" : ""}">${escapeHtml(
@@ -1137,8 +1239,16 @@ function buildBoardingPrintHtml(params: {
               `;
             }
 
-            const { phones, pickupText, issuedByText, fareText, checkStatus, printCheckBox, showPickupBadge } =
-              renderSeatMeta(seat);
+            const {
+              phones,
+              pickupText,
+              issuedByText,
+              fareText,
+              effectiveDesc,
+              checkStatus,
+              printCheckBox,
+              showPickupBadge,
+            } = renderSeatMeta(seat);
             const cardCheckClass =
               checkStatus === "present"
                 ? "checked"
@@ -1167,7 +1277,7 @@ function buildBoardingPrintHtml(params: {
                 ${issuedByText ? `<div class="line-val"><span class="lbl">Issued by:</span> ${escapeHtml(issuedByText)}</div>` : ""}
                 ${seat.ticketType ? `<div class="line-val"><span class="lbl">Ticket type:</span> <span class="bold">${escapeHtml(seat.ticketType)}${fareText ? ` (${escapeHtml(fareText)})` : ""}</span></div>` : ""}
                 ${pickupText ? `<div class="desc-line"><span class="lbl">Pickup:</span> ${escapeHtml(pickupText)}</div>` : ""}
-                ${seat.description ? `<div class="desc-line"><span class="lbl">Description:</span> <span class="bold">${escapeHtml(seat.description)}</span></div>` : ""}
+                ${effectiveDesc ? `<div class="desc-line"><span class="lbl">Description:</span> <span class="bold">${escapeHtml(effectiveDesc)}</span></div>` : ""}
                 <div class="line-val"><span class="lbl">Direction:</span> ${escapeHtml(seat.direction || `${grid.originName} - ${grid.destinationName}`)}</div>
                 <div class="line-val"><span class="lbl">Status:</span> <span class="status-pill ${seat.status === "on_hold" ? "hold" : ""}">${escapeHtml(
                   seat.reservationStatusText || seat.status
@@ -1637,7 +1747,6 @@ function compactIssuer(issuer: string): string {
   return issuer.replace(/_kimseng(_agency)?$/i, "");
 }
 
-
 type ModernEmptySlot =
   | { kind: "driver"; colSpan: number; rowSpan: 1 }
   | { kind: "aisle"; colSpan: number; rowSpan: number; isDoorway?: boolean }
@@ -1720,6 +1829,7 @@ interface BoardingSheetSurfaceProps {
   annotationsRef: React.MutableRefObject<BoardingSheetAnnotations>;
   remoteAnnotationsSignal: BoardingSheetAnnotations | null;
   onSaveReservationDescription: SaveSeatDescriptionFn;
+  onNotifyToast?: (msg: string) => void;
 }
 
 function BoardingSheetSurface({
@@ -1735,6 +1845,7 @@ function BoardingSheetSurface({
   annotationsRef,
   remoteAnnotationsSignal,
   onSaveReservationDescription,
+  onNotifyToast,
 }: BoardingSheetSurfaceProps) {
   const [annotations, setAnnotations] = useState<BoardingSheetAnnotations>(() => {
     const local = readLocalAnnotations(sheetKey);
@@ -1801,6 +1912,15 @@ function BoardingSheetSurface({
   const [openMenuSeat, setOpenMenuSeat] = useState<string | null>(null);
   const [editingDescSeat, setEditingDescSeat] = useState<string | null>(null);
   const [detailSeatLabel, setDetailSeatLabel] = useState<string | null>(null);
+
+  const openSeatDetailModal = useCallback(
+    (seatLabel: string, startEditingDescription = false) => {
+      setOpenMenuSeat(null);
+      setDetailSeatLabel(seatLabel);
+      setEditingDescSeat(startEditingDescription ? `modal:${seatLabel}` : null);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!openMenuSeat) return;
@@ -1880,6 +2000,53 @@ function BoardingSheetSurface({
     [persistAnnotations, sheetKey]
   );
 
+  const handleSaveSeatDescriptionWithFallback = useCallback<SaveSeatDescriptionFn>(
+    async (seat, nextDescription) => {
+      const overrideKey = getSeatOverrideKey(seat);
+      const res = await onSaveReservationDescription(seat, nextDescription);
+      if (res.ok) {
+        setAnnotations((prev) => {
+          if (!prev.descriptionOverrides || !Object.prototype.hasOwnProperty.call(prev.descriptionOverrides, overrideKey)) {
+            return prev;
+          }
+          const nextOverrides = { ...prev.descriptionOverrides };
+          delete nextOverrides[overrideKey];
+          const next: BoardingSheetAnnotations = {
+            ...prev,
+            sheetKey,
+            updatedAt: new Date().toISOString(),
+            descriptionOverrides: nextOverrides,
+          };
+          persistAnnotations(next);
+          return next;
+        });
+        return { ok: true };
+      }
+
+      if (res.lockedByBookMeBus) {
+        setAnnotations((prev) => {
+          const nextOverrides = {
+            ...(prev.descriptionOverrides ?? {}),
+            [overrideKey]: nextDescription,
+          };
+          const next: BoardingSheetAnnotations = {
+            ...prev,
+            sheetKey,
+            updatedAt: new Date().toISOString(),
+            descriptionOverrides: nextOverrides,
+          };
+          persistAnnotations(next);
+          return next;
+        });
+        onNotifyToast?.("Saved note on Boarding Sheet (BookMeBus locked departed ticket)");
+        return { ok: true, lockedByBookMeBus: true };
+      }
+
+      return res;
+    },
+    [onNotifyToast, onSaveReservationDescription, persistAnnotations, sheetKey]
+  );
+
   // Boarding stats
   const allSeats = useMemo(
     () => grid.cells.flat().filter((c): c is BoardingSeatData => c !== null),
@@ -1912,6 +2079,7 @@ function BoardingSheetSurface({
   const detailModalEl = detailSeat ? (
     <SeatDetailModal
       seat={detailSeat}
+      effectiveDescription={getEffectiveSeatDescription(detailSeat, annotations)}
       grid={grid}
       effectivePlate={effectivePlate}
       effectiveDriver={effectiveDriver}
@@ -1920,7 +2088,7 @@ function BoardingSheetSurface({
       isEditingDesc={editingDescSeat === `modal:${detailSeat.label}`}
       onStartEditDesc={() => setEditingDescSeat(`modal:${detailSeat.label}`)}
       onCancelEditDesc={() => setEditingDescSeat(null)}
-      onSaveDescription={onSaveReservationDescription}
+      onSaveDescription={handleSaveSeatDescriptionWithFallback}
       onClose={() => {
         if (editingDescSeat === `modal:${detailSeat.label}`) {
           setEditingDescSeat(null);
@@ -2091,9 +2259,9 @@ function BoardingSheetSurface({
                     {/* Cell Top Bar */}
                     <div className="mb-1.5 flex items-center justify-between gap-1 border-b border-[#eeeeee] pb-1.5">
                       <div className="flex min-w-0 flex-wrap items-center gap-1">
-                        <SeatNumberHoldBadge
+                        <SeatNumberBadge
                           label={seat.label}
-                          onLongPress={setDetailSeatLabel}
+                          onOpenDetail={(label) => openSeatDetailModal(label, false)}
                           className="inline-flex min-w-[26px] items-center justify-center rounded-[3px] bg-[#337ab7] px-2 py-0.5 text-[14px] font-bold leading-none text-white"
                         />
                         {seat.status !== "blank" && seat.bmbLegBadge && (
@@ -2234,11 +2402,12 @@ function BoardingSheetSurface({
 
                         <EditableSeatDescription
                           seat={seat}
+                          effectiveDescription={getEffectiveSeatDescription(seat, annotations)}
                           variant="bmb"
-                          isEditing={editingDescSeat === `bmb:${seat.label}`}
-                          onStartEdit={() => setEditingDescSeat(`bmb:${seat.label}`)}
-                          onCancelEdit={() => setEditingDescSeat(null)}
-                          onSave={onSaveReservationDescription}
+                          isEditing={false}
+                          onStartEdit={() => openSeatDetailModal(seat.label, true)}
+                          onCancelEdit={() => undefined}
+                          onSave={handleSaveSeatDescriptionWithFallback}
                         />
 
                         <div>
@@ -2423,9 +2592,9 @@ function BoardingSheetSurface({
                       )}
                     >
                       <td className="px-2.5 py-2 text-center align-top">
-                        <SeatNumberHoldBadge
+                        <SeatNumberBadge
                           label={seat.label}
-                          onLongPress={setDetailSeatLabel}
+                          onOpenDetail={(label) => openSeatDetailModal(label, false)}
                           className="inline-flex h-7 min-w-7 items-center justify-center rounded bg-blue-600 px-2 text-[14px] font-bold text-white"
                         />
                       </td>
@@ -2539,11 +2708,12 @@ function BoardingSheetSurface({
                             )}
                             <EditableSeatDescription
                               seat={seat}
+                              effectiveDescription={getEffectiveSeatDescription(seat, annotations)}
                               variant="table"
-                              isEditing={editingDescSeat === `table:${seat.label}`}
-                              onStartEdit={() => setEditingDescSeat(`table:${seat.label}`)}
-                              onCancelEdit={() => setEditingDescSeat(null)}
-                              onSave={onSaveReservationDescription}
+                              isEditing={false}
+                              onStartEdit={() => openSeatDetailModal(seat.label, true)}
+                              onCancelEdit={() => undefined}
+                              onSave={handleSaveSeatDescriptionWithFallback}
                             />
                           </td>
 
@@ -2694,10 +2864,10 @@ function BoardingSheetSurface({
                     {/* Compact phone view (< lg): seat, status, phone, ticket type, issuer, full description */}
                     <div className="flex flex-1 select-text flex-col gap-0.5 p-1 text-[10px] leading-tight lg:hidden">
                       <div className="flex items-center justify-between gap-0.5">
-                        <SeatNumberHoldBadge
+                        <SeatNumberBadge
                           label={seat.label}
-                          onLongPress={setDetailSeatLabel}
-                          className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded bg-blue-600 px-1 text-[10px] font-bold text-white"
+                          onOpenDetail={(label) => openSeatDetailModal(label, false)}
+                          className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded bg-blue-600 px-1 text-[10.5px] font-bold text-white"
                         />
                         {seat.status !== "blank" && (
                           <span
@@ -2771,11 +2941,12 @@ function BoardingSheetSurface({
                           )}
                           <EditableSeatDescription
                             seat={seat}
+                            effectiveDescription={getEffectiveSeatDescription(seat, annotations)}
                             variant="modern_mobile"
-                            isEditing={editingDescSeat === `mobile:${seat.label}`}
-                            onStartEdit={() => setEditingDescSeat(`mobile:${seat.label}`)}
-                            onCancelEdit={() => setEditingDescSeat(null)}
-                            onSave={onSaveReservationDescription}
+                            isEditing={false}
+                            onStartEdit={() => openSeatDetailModal(seat.label, true)}
+                            onCancelEdit={() => undefined}
+                            onSave={handleSaveSeatDescriptionWithFallback}
                           />
                         </>
                       )}
@@ -2785,9 +2956,9 @@ function BoardingSheetSurface({
                       {/* Card Header */}
                       <div className="mb-1.5 flex items-start justify-between gap-1.5 border-b border-slate-100 pb-1.5">
                         <div className="flex min-w-0 flex-wrap items-center gap-1">
-                          <SeatNumberHoldBadge
+                          <SeatNumberBadge
                             label={seat.label}
-                            onLongPress={setDetailSeatLabel}
+                            onOpenDetail={(label) => openSeatDetailModal(label, false)}
                             className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-2 text-[13px] font-bold text-white"
                           />
                           {seat.status !== "blank" && seat.channelBadge && (
@@ -2929,11 +3100,12 @@ function BoardingSheetSurface({
 
                             <EditableSeatDescription
                               seat={seat}
+                              effectiveDescription={getEffectiveSeatDescription(seat, annotations)}
                               variant="modern_desktop"
-                              isEditing={editingDescSeat === `desktop:${seat.label}`}
-                              onStartEdit={() => setEditingDescSeat(`desktop:${seat.label}`)}
-                              onCancelEdit={() => setEditingDescSeat(null)}
-                              onSave={onSaveReservationDescription}
+                              isEditing={false}
+                              onStartEdit={() => openSeatDetailModal(seat.label, true)}
+                              onCancelEdit={() => undefined}
+                              onSave={handleSaveSeatDescriptionWithFallback}
                             />
                           </div>
 
@@ -3089,6 +3261,10 @@ export function BoardingWorkspace({
   useEffect(() => {
     gridRef.current = grid;
   }, [grid]);
+
+  useEffect(() => {
+    pruneExpiredLocalAnnotations();
+  }, []);
 
   useEffect(() => {
     alertsRef.current = alerts;
@@ -3280,6 +3456,7 @@ export function BoardingWorkspace({
         const data = (await res.json()) as {
           ok?: boolean;
           authenticated?: boolean;
+          lockedByBookMeBus?: boolean;
           description?: string;
           message?: string;
         };
@@ -3289,6 +3466,7 @@ export function BoardingWorkspace({
         if (!res.ok || !data.ok) {
           return {
             ok: false,
+            lockedByBookMeBus: Boolean(data.lockedByBookMeBus),
             message: data.message || "Failed to save description to BookMeBus.",
           };
         }
@@ -3445,7 +3623,9 @@ export function BoardingWorkspace({
                     "rounded-lg border px-2 py-1 text-xs font-semibold transition",
                     active
                       ? "border-blue-600 bg-blue-600 text-white"
-                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      : trip.departureOver
+                        ? "border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   )}
                 >
                   {trip.departureTime}
@@ -3534,6 +3714,7 @@ export function BoardingWorkspace({
           annotationsRef={annotationsRef}
           remoteAnnotationsSignal={remoteAnnotationsSignal}
           onSaveReservationDescription={handleSaveReservationDescription}
+          onNotifyToast={setLiveToast}
         />
       )}
     </div>

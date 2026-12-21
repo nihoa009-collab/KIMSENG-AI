@@ -5,7 +5,7 @@ interface NeonGlobalState {
   sql: NeonQueryFunction<false, false>;
 }
 
-export const NEON_FREE_LIMIT_BYTES = 500 * 1024 * 1024;
+export const NEON_FREE_LIMIT_BYTES = 1024 * 1024 * 1024;
 export const EMERGENCY_THRESHOLD_RATIO = 0.75;
 export const DEFAULT_RETENTION_DAYS = 14;
 export const DEFAULT_MAX_FINISHED_ROWS = 200;
@@ -13,6 +13,95 @@ export const EMERGENCY_RETENTION_DAYS = 3;
 export const EMERGENCY_MAX_FINISHED_ROWS = 30;
 export const MAX_HIDDEN_TX_IDS = 200;
 export const AUTO_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+export function getCurrentPhnomPenhDateParts(now = new Date()): {
+  year: string;
+  month: string;
+  day: string;
+  hour: number;
+  minute: number;
+  yearMonth: string;
+  isoDate: string;
+  minutesOfDay: number;
+} {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Phnom_Penh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(now);
+  const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  const rawHour = Number(parts.find((p) => p.type === "hour")?.value ?? "0");
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+  return {
+    year,
+    month,
+    day,
+    hour,
+    minute,
+    yearMonth: `${year}-${month}`,
+    isoDate: `${year}-${month}-${day}`,
+    minutesOfDay: hour * 60 + minute,
+  };
+}
+
+export function getCurrentPhnomPenhYearMonth(now = new Date()): string {
+  return getCurrentPhnomPenhDateParts(now).yearMonth;
+}
+
+export function getCurrentPhnomPenhIsoDate(now = new Date()): string {
+  return getCurrentPhnomPenhDateParts(now).isoDate;
+}
+
+export function getCurrentPhnomPenhMinutes(now = new Date()): number {
+  return getCurrentPhnomPenhDateParts(now).minutesOfDay;
+}
+
+/**
+ * Deletes all boarding sheet annotations, seat-grid snapshots, and trip lists
+ * belonging to finished calendar months (< currentYearMonth in Asia/Phnom_Penh).
+ */
+export async function pruneExpiredMonthlyBoardingStates(
+  currentYearMonth = getCurrentPhnomPenhYearMonth()
+): Promise<number> {
+  const sql = getSql();
+  if (!sql) return 0;
+  await ensureDbSchema();
+  const rows = await sql`
+    WITH deleted AS (
+      DELETE FROM ks_app_state
+      WHERE
+        (
+          (
+            key LIKE 'boarding_sheet:bmb:%'
+            OR key LIKE 'boarding_grid:bmb:%'
+            OR key LIKE 'boarding_day_trips:bmb:%'
+          )
+          AND substring(key FROM 'bmb:([0-9]{4}-[0-9]{2})-[0-9]{2}:') IS NOT NULL
+          AND substring(key FROM 'bmb:([0-9]{4}-[0-9]{2})-[0-9]{2}:') < ${currentYearMonth}
+        )
+        OR (
+          key LIKE 'boarding_route_trips:bmb:%'
+          AND substring(key FROM 'bmb:([0-9]{4}-[0-9]{2}):') IS NOT NULL
+          AND substring(key FROM 'bmb:([0-9]{4}-[0-9]{2}):') < ${currentYearMonth}
+        )
+        OR (
+          key LIKE 'boarding_sheet:%'
+          AND key NOT LIKE 'boarding_sheet:bmb:%'
+          AND updated_at < NOW() - INTERVAL '35 days'
+        )
+      RETURNING key
+    )
+    SELECT COUNT(*)::int AS count FROM deleted
+  `;
+  return Number((rows[0] as { count?: number } | undefined)?.count ?? 0);
+}
 
 export interface DatabaseStorageStats {
   configured: boolean;
@@ -335,11 +424,7 @@ export async function pruneDatabaseHistory(
       `,
       trimHiddenArrayInState("kimseng_tx_clear", "hiddenBookingIds"),
       trimHiddenArrayInState("bookmebus_tx_clear", "hiddenReservationNos"),
-      sql`
-        DELETE FROM ks_app_state
-        WHERE key LIKE 'boarding_sheet:%'
-          AND updated_at < NOW() - make_interval(days => ${retentionDays})
-      `,
+      pruneExpiredMonthlyBoardingStates(),
     ]);
 
     globalForDb.__ksLastPruneAt = Date.now();

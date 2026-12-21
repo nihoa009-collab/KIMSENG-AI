@@ -21,7 +21,7 @@ export default function PrivacyPolicyPage() {
             </h1>
           </div>
           <span className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-300">
-            Last Updated: 2026-12-10
+            Last Updated: 2026-12-21
           </span>
         </div>
 
@@ -35,7 +35,12 @@ export default function PrivacyPolicyPage() {
                 https://kimsengexpress.bookmebus.com/*
               </code>
               . It provides an 80mm thermal receipt customization modal and a Khmer waiting-location
-              autocomplete helper directly inside the BookMeBus admin interface.
+              autocomplete helper inside the BookMeBus admin interface, and also enables the Khmer
+              waiting-location suggestion helper on KS AI (
+              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                https://kimseng-ai.vercel.app/*
+              </code>{" "}
+              and local development origins).
             </p>
           </section>
 
@@ -80,9 +85,21 @@ export default function PrivacyPolicyPage() {
               <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
                 https://kimsengexpress.bookmebus.com/*
               </code>{" "}
-              so it can detect ticket receipts for 80mm formatting and show Khmer waiting-location
-              suggestions below reservation description fields. It is inactive on all other
-              websites.
+              (80mm receipt formatting and Khmer waiting-location suggestions) plus{" "}
+              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                https://kimseng-ai.vercel.app/*
+              </code>
+              ,{" "}
+              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                http://localhost/*
+              </code>
+              , and{" "}
+              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-sky-300">
+                http://127.0.0.1/*
+              </code>{" "}
+              (Khmer waiting-location autocomplete on KS AI Boarding List and reservation description
+              editors only; 80mm print interception remains restricted to BookMeBus). It is
+              inactive on all other websites.
             </p>
           </section>
 

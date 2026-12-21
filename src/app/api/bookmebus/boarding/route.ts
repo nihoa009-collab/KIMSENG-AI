@@ -1,3 +1,4 @@
+import { metric } from "@vercel/functions";
 import { connection, NextRequest, NextResponse } from "next/server";
 import { getBoardingSheetAnnotations } from "@/lib/boarding-store";
 import { fetchBookMeBusBoardingGrid } from "@/lib/bookmebus-bot";
@@ -50,6 +51,7 @@ export async function GET(request: NextRequest) {
   const departureTime = sp.get("time")?.trim() || null;
   const includeNotes = sp.get("includeNotes") !== "0";
 
+  const startedAt = performance.now();
   const grid = await fetchBookMeBusBoardingGrid({
     originId,
     destinationId,
@@ -58,6 +60,10 @@ export async function GET(request: NextRequest) {
     departureTime,
     deviceId,
   });
+  metric("boarding.grid_loaded", 1, {
+    outcome: grid.ok ? "success" : !grid.authenticated ? "unauthenticated" : "error",
+  });
+  metric("boarding.grid_load_duration_ms", performance.now() - startedAt);
 
   const sheetKey = grid.selectedTrip
     ? `bmb:${grid.isoDate}:${grid.originId}:${grid.destinationId}:${grid.selectedTrip.tripId}`

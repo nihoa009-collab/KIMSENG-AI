@@ -74,6 +74,7 @@ export interface BoardingSheetAnnotations {
   updatedAt: string;
   checkedSeats: Record<string, boolean>; // keys: seat label "1" .. "15" (present === true)
   seatStatuses?: Record<string, SeatCheckInStatus>;
+  descriptionOverrides?: Record<string, string>;
   driverNote?: string;
   plateOverride?: string;
   cashOrTripNote?: string;

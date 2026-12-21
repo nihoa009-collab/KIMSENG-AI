@@ -675,7 +675,9 @@
   function isDescriptionTextarea(el) {
     if (!el || el.tagName !== "TEXTAREA") return false;
     if (el.disabled || el.readOnly) return false;
-    if (el.closest("#ks-dp-overlay") || el.closest("#ks-desc-overlay")) return false;
+    if (el.getAttribute("data-ks-desc-inline") === "true") return false;
+    if (el.closest("#ks-dp-overlay") || el.closest("#ks-desc-overlay") || el.closest(".ks-dp-suggest-panel")) return false;
+    if (el.getAttribute("data-ks-desc-autocomplete") === "true") return true;
 
     var nameAttr = (el.getAttribute("name") || "").toLowerCase();
     var idAttr = (el.id || "").toLowerCase();
@@ -2219,4 +2221,9 @@
   window.__ksKhmerSuggest = {
     mountInlinePanel: mountInlinePanel
   };
+  try {
+    window.dispatchEvent(new CustomEvent("ks-khmer-suggest-ready"));
+  } catch {
+    // ignore event dispatch errors
+  }
 })();
