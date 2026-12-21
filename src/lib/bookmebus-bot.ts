@@ -845,6 +845,279 @@ async function editReservationPhoneHttp(
   return { ok: true, existingPhone };
 }
 
+async function editReservationDescriptionHttp(
+  session: BookMeBusSessionData,
+  obfuscatedId: string,
+  newDescription: string
+): Promise<{
+  ok: boolean;
+  authExpired?: boolean;
+  notFound?: boolean;
+  error?: string;
+}> {
+  const editUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(
+    obfuscatedId
+  )}/edit?cur_code=usd`;
+  const editRes = await fetch(editUrl, {
+    headers: { Cookie: cookieHeader(session.cookies) },
+    redirect: "manual",
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (isAuthRedirectOrDenied(editRes)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  }
+
+  if (editRes.status === 404) {
+    return {
+      ok: false,
+      notFound: true,
+      error: "BookMeBus reservation edit page was not found.",
+    };
+  }
+
+  if (!editRes.ok) {
+    return { ok: false, error: `Failed to load edit page (HTTP ${editRes.status}).` };
+  }
+
+  const html = await editRes.text();
+  const formMatch = html.match(/<form[^>]*name="save-edit-reservation"[\s\S]*?<\/form>/i);
+  if (!formMatch) {
+    return {
+      ok: false,
+      notFound: true,
+      error: "Could not locate save-edit-reservation form.",
+    };
+  }
+  const formHtml = formMatch[0];
+
+  const getInputVal = (name: string): string => {
+    const r1 = new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "i");
+    const r2 = new RegExp(`value="([^"]*)"[^>]*name="${name}"`, "i");
+    const m = formHtml.match(r1) || formHtml.match(r2);
+    return m?.[1] ? decodeHtmlEntities(m[1]) : "";
+  };
+
+  const getTextareaVal = (name: string): string => {
+    const r = new RegExp(`<textarea[^>]*name="${name}"[^>]*>([\\s\\S]*?)<\\/textarea>`, "i");
+    const m = formHtml.match(r);
+    return m?.[1] ? decodeHtmlEntities(m[1]) : "";
+  };
+
+  const isPickupChecked =
+    /name="is_request_pickup"[^>]*checked/i.test(formHtml) ||
+    /checked[^>]*name="is_request_pickup"/i.test(formHtml);
+
+  const actionMatch = formHtml.match(/action="([^"]+)"/i);
+  const actionPath = actionMatch?.[1]
+    ? decodeHtmlEntities(actionMatch[1])
+    : `/en/admin/reservations/${encodeURIComponent(obfuscatedId)}?cur_code=usd`;
+  const postUrl = actionPath.startsWith("http")
+    ? actionPath
+    : `${BOOKMEBUS_BASE_URL}${actionPath}`;
+
+  const payload = new URLSearchParams({
+    utf8: getInputVal("utf8") || "✓",
+    _method: getInputVal("_method") || "put",
+    authenticity_token: getInputVal("authenticity_token") || extractCsrfFromHtml(html),
+    contact_phone: getInputVal("contact_phone"),
+    secondary_contact_phone: getInputVal("secondary_contact_phone"),
+    contact_email: getInputVal("contact_email"),
+    description: newDescription,
+    pickup_address: getInputVal("pickup_address"),
+    pickup_note: getTextareaVal("pickup_note"),
+    departure_time: getInputVal("departure_time"),
+  });
+  if (isPickupChecked) {
+    payload.set("is_request_pickup", "true");
+  }
+
+  const updateRes = await fetch(postUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Cookie: cookieHeader(mergeCookies(session.cookies, editRes)),
+      Referer: editUrl,
+    },
+    body: payload.toString(),
+    redirect: "manual",
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (isAuthRedirectOrDenied(updateRes)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired while saving." };
+  }
+
+  if (updateRes.status >= 400) {
+    return { ok: false, error: `Update description failed (HTTP ${updateRes.status}).` };
+  }
+
+  return { ok: true };
+}
+
+function extractReservationTokenFromUrl(url?: string): string | null {
+  if (!url) return null;
+  const match = url.match(/\/reservations\/([A-Za-z0-9_-]{6,})(?:[/?#]|$)/i);
+  if (!match?.[1] || /^(new|edit)$/i.test(match[1])) return null;
+  return match[1];
+}
+
+export interface UpdateReservationDescriptionResult {
+  ok: boolean;
+  authenticated: boolean;
+  reservationNumber: string;
+  description: string;
+  durationMs: number;
+  message: string;
+}
+
+export async function updateBookMeBusReservationDescription(params: {
+  reservationNumber: string;
+  reservationUrl?: string;
+  description: string;
+  deviceId?: string | null;
+}): Promise<UpdateReservationDescriptionResult> {
+  const startedAt = Date.now();
+  const scopeKey = resolveDeviceScope(params.deviceId) ?? ENV_SCOPE_KEY;
+  const pnrDigits = params.reservationNumber.replace(/^R-/i, "").trim();
+  const nextDescription = params.description.replace(/\r\n/g, "\n").trim();
+
+  const auth = await ensureSession(params.deviceId);
+  if (!auth.ok) {
+    return {
+      ok: false,
+      authenticated: false,
+      reservationNumber: pnrDigits,
+      description: nextDescription,
+      durationMs: Date.now() - startedAt,
+      message: auth.message,
+    };
+  }
+
+  let session = auth.session;
+  const candidateToken = extractReservationTokenFromUrl(params.reservationUrl);
+
+  const tryEdit = async (obfuscatedId: string) => {
+    let res = await editReservationDescriptionHttp(session, obfuscatedId, nextDescription);
+    if (!res.ok && res.authExpired) {
+      clearCachedSession(scopeKey);
+      const refreshed = await refreshSessionOrRelogin(session, params.deviceId);
+      if (!refreshed.ok) {
+        return {
+          ok: false as const,
+          authenticated: false,
+          error: refreshed.message,
+        };
+      }
+      session = refreshed.session;
+      res = await editReservationDescriptionHttp(session, obfuscatedId, nextDescription);
+    }
+    return {
+      ...res,
+      authenticated: !res.authExpired,
+    };
+  };
+
+  if (candidateToken) {
+    const directResult = await tryEdit(candidateToken);
+    if (directResult.ok) {
+      const durationMs = Date.now() - startedAt;
+      return {
+        ok: true,
+        authenticated: true,
+        reservationNumber: pnrDigits,
+        description: nextDescription,
+        durationMs,
+        message: `Updated description for #${pnrDigits || candidateToken} in ${(
+          durationMs / 1000
+        ).toFixed(2)}s.`,
+      };
+    }
+    if (!directResult.authenticated) {
+      return {
+        ok: false,
+        authenticated: false,
+        reservationNumber: pnrDigits,
+        description: nextDescription,
+        durationMs: Date.now() - startedAt,
+        message: directResult.error || "BookMeBus session expired.",
+      };
+    }
+    if (!directResult.notFound || !pnrDigits) {
+      return {
+        ok: false,
+        authenticated: true,
+        reservationNumber: pnrDigits,
+        description: nextDescription,
+        durationMs: Date.now() - startedAt,
+        message: directResult.error || "Failed to update reservation description.",
+      };
+    }
+  }
+
+  if (!pnrDigits) {
+    return {
+      ok: false,
+      authenticated: true,
+      reservationNumber: "",
+      description: nextDescription,
+      durationMs: Date.now() - startedAt,
+      message: "Missing reservation number for description update.",
+    };
+  }
+
+  let lookup = await findReservationObfuscatedIdByPnrHttp(session, pnrDigits);
+  if (!lookup.ok && lookup.authExpired) {
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, params.deviceId);
+    if (!refreshed.ok) {
+      return {
+        ok: false,
+        authenticated: false,
+        reservationNumber: pnrDigits,
+        description: nextDescription,
+        durationMs: Date.now() - startedAt,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    lookup = await findReservationObfuscatedIdByPnrHttp(session, pnrDigits);
+  }
+
+  if (!lookup.ok || !lookup.obfuscatedId) {
+    return {
+      ok: false,
+      authenticated: !lookup.authExpired,
+      reservationNumber: pnrDigits,
+      description: nextDescription,
+      durationMs: Date.now() - startedAt,
+      message: lookup.error || `Reservation #${pnrDigits} was not found on BookMeBus.`,
+    };
+  }
+
+  const fallbackResult = await tryEdit(lookup.obfuscatedId);
+  const durationMs = Date.now() - startedAt;
+  if (!fallbackResult.ok) {
+    return {
+      ok: false,
+      authenticated: fallbackResult.authenticated,
+      reservationNumber: pnrDigits,
+      description: nextDescription,
+      durationMs,
+      message: fallbackResult.error || `Failed to update description for #${pnrDigits}.`,
+    };
+  }
+
+  return {
+    ok: true,
+    authenticated: true,
+    reservationNumber: pnrDigits,
+    description: nextDescription,
+    durationMs,
+    message: `Updated description for #${pnrDigits} in ${(durationMs / 1000).toFixed(2)}s.`,
+  };
+}
+
 async function findReservationObfuscatedIdByPnrHttp(
   session: BookMeBusSessionData,
   pnrDigits: string
