@@ -7,6 +7,8 @@ import {
   BOOKMEBUS_LOCATIONS,
   getBookMeBusLocationName,
 } from "@/constants/bookmebus";
+import { DriverPrintModal, print80mmReceiptHtml } from "@/components/driver-print-modal";
+import type { BookMeBusPrintData } from "@/lib/driver-print";
 import { cn } from "@/lib/utils";
 import type {
   BoardingGridResponse,
@@ -40,6 +42,15 @@ interface BoardingWorkspaceProps {
 const LIVE_POLL_INTERVAL_MS = 3000;
 const LOCAL_STORAGE_PREFIX = "ks_boarding_sheet_v1:";
 
+function isValidSeatCheckStatus(value: unknown): value is SeatCheckInStatus {
+  return (
+    value === "present" ||
+    value === "en_route" ||
+    value === "went_early" ||
+    value === "no_show"
+  );
+}
+
 function normalizeSeatStatuses(
   rawStatuses?: Record<string, SeatCheckInStatus>,
   rawChecked?: Record<string, boolean>
@@ -47,7 +58,7 @@ function normalizeSeatStatuses(
   const result: Record<string, SeatCheckInStatus> = {};
   if (rawStatuses && typeof rawStatuses === "object") {
     for (const [seatLabel, status] of Object.entries(rawStatuses)) {
-      if (status === "present" || status === "en_route" || status === "no_show") {
+      if (isValidSeatCheckStatus(status)) {
         result[seatLabel] = status;
       }
     }
@@ -68,7 +79,7 @@ function getSeatCheckStatus(
   seatLabel: string
 ): SeatCheckInStatus | null {
   const explicit = annotations.seatStatuses?.[seatLabel];
-  if (explicit === "present" || explicit === "en_route" || explicit === "no_show") {
+  if (isValidSeatCheckStatus(explicit)) {
     return explicit;
   }
   if (annotations.seatStatuses) {
@@ -79,8 +90,25 @@ function getSeatCheckStatus(
 
 function getSeatStatusSymbol(status: SeatCheckInStatus | null): string {
   if (status === "en_route") return "○";
+  if (status === "went_early") return "<---";
   if (status === "no_show") return "✕";
   return "✓";
+}
+
+function getModernSeatNumberColorClass(checkStatus: SeatCheckInStatus | null): string {
+  if (checkStatus === "present") return "bg-emerald-600 text-white";
+  if (checkStatus === "en_route") return "bg-sky-500 text-white";
+  if (checkStatus === "went_early") return "bg-amber-500 text-white";
+  if (checkStatus === "no_show") return "bg-rose-600 text-white";
+  return "bg-blue-600 text-white";
+}
+
+function getBmbSeatNumberColorClass(checkStatus: SeatCheckInStatus | null): string {
+  if (checkStatus === "present") return "bg-[#16a34a] text-white";
+  if (checkStatus === "en_route") return "bg-[#0284c7] text-white";
+  if (checkStatus === "went_early") return "bg-[#d97706] text-white";
+  if (checkStatus === "no_show") return "bg-[#e11d48] text-white";
+  return "bg-[#337ab7] text-white";
 }
 
 const SEAT_STATUS_OPTIONS: Array<{
@@ -90,6 +118,7 @@ const SEAT_STATUS_OPTIONS: Array<{
 }> = [
   { value: "present", symbol: "✓", khmerLabel: "បេន" },
   { value: "en_route", symbol: "○", khmerLabel: "ឡើងតាមផ្លូវ" },
+  { value: "went_early", symbol: "<---", khmerLabel: "ទៅមុន" },
   { value: "no_show", symbol: "✕", khmerLabel: "មិនឃើញ" },
 ];
 
@@ -111,7 +140,7 @@ function SeatStatusMenu({
           '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif',
       }}
       className={cn(
-        "absolute z-50 flex min-w-[162px] flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 text-left shadow-xl ring-1 ring-black/5",
+        "absolute z-50 flex min-w-[170px] flex-col gap-0.5 rounded-xl border border-slate-200 bg-white p-1 text-left shadow-xl ring-1 ring-black/5",
         positionClass
       )}
     >
@@ -135,25 +164,34 @@ function SeatStatusMenu({
                   ? isActive
                     ? "bg-sky-50 text-sky-900"
                     : "text-slate-800 hover:bg-sky-50"
-                  : isActive
-                    ? "bg-rose-50 text-rose-900"
-                    : "text-slate-800 hover:bg-rose-50"
+                  : opt.value === "went_early"
+                    ? isActive
+                      ? "bg-amber-50 text-amber-900"
+                      : "text-slate-800 hover:bg-amber-50"
+                    : isActive
+                      ? "bg-rose-50 text-rose-900"
+                      : "text-slate-800 hover:bg-rose-50"
             )}
           >
             <span
               className={cn(
-                "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[12px] font-bold leading-none",
+                "inline-flex h-5 w-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md px-0.5 font-bold leading-none",
+                opt.value === "went_early" ? "text-[10.5px] tracking-tighter" : "text-[12px]",
                 opt.value === "present"
                   ? isActive
                     ? "bg-emerald-600 text-white"
                     : "bg-emerald-100 text-emerald-700"
                   : opt.value === "en_route"
                     ? isActive
-                      ? "bg-sky-600 text-white"
+                      ? "bg-sky-500 text-white"
                       : "bg-sky-100 text-sky-700"
-                    : isActive
-                      ? "bg-rose-600 text-white"
-                      : "bg-rose-100 text-rose-700"
+                    : opt.value === "went_early"
+                      ? isActive
+                        ? "bg-amber-500 text-white"
+                        : "bg-amber-100 text-amber-800"
+                      : isActive
+                        ? "bg-rose-600 text-white"
+                        : "bg-rose-100 text-rose-700"
               )}
             >
               {opt.symbol}
@@ -173,7 +211,7 @@ function SeatStatusMenu({
             }}
             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
           >
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[12px] text-slate-600">
+            <span className="inline-flex h-5 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[12px] text-slate-600">
               ↺
             </span>
             <span className="whitespace-nowrap">ដកចេញ</span>
@@ -205,12 +243,27 @@ const KHMER_BATTAMBANG_FONT_FAMILY =
   '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif';
 
 const DOUBLE_TAP_WINDOW_MS = 450;
+const DBLCLICK_PRINT_WINDOW_MS = 280;
 const TAP_MOVE_CANCEL_PX = 18;
+
+type AfterPayPrintAction = "print_original" | "print_custom" | null;
 
 type SaveSeatDescriptionFn = (
   seat: BoardingSeatData,
   nextDescription: string
 ) => Promise<{ ok: boolean; lockedByBookMeBus?: boolean; message?: string }>;
+
+type PayReservationFn = (
+  seat: BoardingSeatData
+) => Promise<{ ok: boolean; message?: string }>;
+
+function extractSeatPrintTargetId(seat: BoardingSeatData): string {
+  const urlMatch = seat.reservationUrl?.match(/\/reservations\/([A-Za-z0-9_-]{6,})(?:[/?#]|$)/i);
+  if (urlMatch?.[1] && !/^(new|edit)$/i.test(urlMatch[1])) {
+    return urlMatch[1];
+  }
+  return seat.reservationNumber.replace(/^R-/i, "").trim();
+}
 
 function getSeatOverrideKey(seat: BoardingSeatData): string {
   const normalizedNumber = seat.reservationNumber.replace(/^R-/i, "").trim();
@@ -605,6 +658,146 @@ function EditableSeatDescription({
   );
 }
 
+function PaySeatConfirmModal({
+  seat,
+  afterPayAction,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  seat: BoardingSeatData;
+  afterPayAction: AfterPayPrintAction;
+  busy: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const fareText = seat.amount ? `$${seat.amount}` : seat.fare ? `$${seat.fare}` : "";
+  const seatSummary = seat.relatedSeats ? `Seats ${seat.relatedSeats}` : `Seat ${seat.label}`;
+  const isMultiSeat = Boolean(seat.relatedSeats && seat.relatedSeats.includes(","));
+  const confirmLabel = busy
+    ? "Paying..."
+    : afterPayAction === "print_original"
+      ? "💳 Pay & Print 80mm"
+      : afterPayAction === "print_custom"
+        ? "💳 Pay & Open Driver Print"
+        : "💳 Confirm Pay";
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        onCancel();
+      } else if (e.key === "Enter" && !busy) {
+        e.preventDefault();
+        onConfirm();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [busy, onCancel, onConfirm]);
+
+  return (
+    <div
+      data-pay-confirm-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-base font-extrabold text-slate-900">
+              Confirm Payment on BookMeBus
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              This will mark the reservation from <strong>ON_HOLD</strong> to <strong>PAID</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            aria-label="Close payment confirmation"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-sm font-bold text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+          >
+            ×
+          </button>
+        </div>
+
+        {afterPayAction && (
+          <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+            BookMeBus requires confirming payment before printing an official 80mm receipt.
+          </div>
+        )}
+
+        <div className="mt-3 space-y-1.5 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Seat(s)</span>
+            <span className="font-bold text-slate-900">{seatSummary}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Reservation</span>
+            <span className="font-mono font-bold text-slate-900">
+              #{seat.reservationBadgeCode || seat.reservationNumber.replace(/^R-/i, "") || "—"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ticket / Fare</span>
+            <span className="font-bold text-slate-900">
+              {seat.ticketType || "—"}
+              {fareText ? ` • ${fareText}` : ""}
+            </span>
+          </div>
+          {(getDisplayCustomerName(seat.passengerName) || seat.phone) && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">Passenger</span>
+              <span className="truncate font-semibold text-slate-800">
+                {[getDisplayCustomerName(seat.passengerName), seat.phone].filter(Boolean).join(" • ")}
+              </span>
+            </div>
+          )}
+        </div>
+
+        {isMultiSeat && (
+          <p className="mt-2.5 text-xs font-semibold text-amber-700">
+            Note: All seats in this reservation ({seat.relatedSeats}) will be marked PAID together.
+          </p>
+        )}
+
+        {error && (
+          <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800">
+            {error}
+          </div>
+        )}
+
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancel}
+            className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onConfirm}
+            className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-extrabold text-white shadow-sm hover:bg-amber-600 disabled:opacity-60"
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SeatDetailModal({
   seat,
   effectiveDescription,
@@ -617,6 +810,9 @@ function SeatDetailModal({
   onStartEditDesc,
   onCancelEditDesc,
   onSaveDescription,
+  printingSeatLabel,
+  onOpenPayConfirm,
+  onPrintButtonClick,
   onClose,
 }: {
   seat: BoardingSeatData;
@@ -630,6 +826,9 @@ function SeatDetailModal({
   onStartEditDesc: () => void;
   onCancelEditDesc: () => void;
   onSaveDescription: SaveSeatDescriptionFn;
+  printingSeatLabel: string | null;
+  onOpenPayConfirm: (seat: BoardingSeatData, afterPayAction: AfterPayPrintAction) => void;
+  onPrintButtonClick: (seat: BoardingSeatData) => void;
   onClose: () => void;
 }) {
   const [copiedPhone, setCopiedPhone] = useState<string | null>(null);
@@ -699,7 +898,12 @@ function SeatDetailModal({
         <div className="sticky top-0 z-10 flex items-start justify-between gap-2 border-b border-slate-200 bg-white px-4 py-3 sm:px-5 sm:py-4">
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-blue-600 px-2.5 text-[16px] font-extrabold text-white">
+              <span
+                className={cn(
+                  "inline-flex h-8 min-w-8 items-center justify-center rounded-lg px-2.5 text-[16px] font-extrabold",
+                  getModernSeatNumberColorClass(checkStatus)
+                )}
+              >
                 Seat {seat.label}
               </span>
               {seat.status !== "blank" && seat.channelBadge && (
@@ -783,14 +987,24 @@ function SeatDetailModal({
                             : "border-emerald-200 bg-white text-emerald-800 hover:bg-emerald-50"
                           : opt.value === "en_route"
                             ? isActive
-                              ? "border-sky-600 bg-sky-600 text-white shadow-sm"
+                              ? "border-sky-500 bg-sky-500 text-white shadow-sm"
                               : "border-sky-200 bg-white text-sky-800 hover:bg-sky-50"
-                            : isActive
-                              ? "border-rose-600 bg-rose-600 text-white shadow-sm"
-                              : "border-rose-200 bg-white text-rose-800 hover:bg-rose-50"
+                            : opt.value === "went_early"
+                              ? isActive
+                                ? "border-amber-500 bg-amber-500 text-white shadow-sm"
+                                : "border-amber-200 bg-white text-amber-800 hover:bg-amber-50"
+                              : isActive
+                                ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                                : "border-rose-200 bg-white text-rose-800 hover:bg-rose-50"
                       )}
                     >
-                      <span>{opt.symbol}</span>
+                      <span
+                        className={cn(
+                          opt.value === "went_early" && "text-[12px] tracking-tighter"
+                        )}
+                      >
+                        {opt.symbol}
+                      </span>
                       <span className="whitespace-nowrap">{opt.khmerLabel}</span>
                     </button>
                   );
@@ -833,6 +1047,27 @@ function SeatDetailModal({
                     <span className="font-mono text-[16px] font-bold text-slate-900">
                       {seat.reservationBadgeCode || seat.reservationNumber || "—"}
                     </span>
+                    {seat.status === "on_hold" && (seat.reservationNumber || seat.reservationUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPayConfirm(seat, null)}
+                        title="Mark ON_HOLD reservation as PAID on BookMeBus"
+                        className="hidden items-center gap-1 rounded-md border border-amber-400 bg-amber-500 px-2 py-0.5 text-[12px] font-bold text-white hover:bg-amber-600 lg:inline-flex"
+                      >
+                        💳 Pay
+                      </button>
+                    )}
+                    {(seat.reservationNumber || seat.reservationUrl) && (
+                      <button
+                        type="button"
+                        disabled={printingSeatLabel === seat.label}
+                        onClick={() => onPrintButtonClick(seat)}
+                        title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
+                        className="hidden items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-[12px] font-bold text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 lg:inline-flex"
+                      >
+                        🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
+                      </button>
+                    )}
                     {seat.reservationUrl && (
                       <a
                         href={seat.reservationUrl}
@@ -1085,6 +1320,9 @@ function buildBoardingPrintHtml(params: {
   const enRouteCount = bookedSeats.filter(
     (s) => getSeatCheckStatus(annotations, s.label) === "en_route"
   ).length;
+  const wentEarlyCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "went_early"
+  ).length;
   const noShowCount = bookedSeats.filter(
     (s) => getSeatCheckStatus(annotations, s.label) === "no_show"
   ).length;
@@ -1115,9 +1353,11 @@ function buildBoardingPrintHtml(params: {
         ? "[✓]"
         : checkStatus === "en_route"
           ? "[○]"
-          : checkStatus === "no_show"
-            ? "[✕]"
-            : "[ ]";
+          : checkStatus === "went_early"
+            ? "[<---]"
+            : checkStatus === "no_show"
+              ? "[✕]"
+              : "[ ]";
     const showPickupBadge = seat.isRequestPickup || Boolean(pickupText);
 
     return {
@@ -1163,9 +1403,21 @@ function buildBoardingPrintHtml(params: {
             ? "checked-row"
             : checkStatus === "en_route"
               ? "en-route-row"
-              : checkStatus === "no_show"
-                ? "no-show-row"
-                : "";
+              : checkStatus === "went_early"
+                ? "went-early-row"
+                : checkStatus === "no_show"
+                  ? "no-show-row"
+                  : "";
+        const seatNumStatusClass =
+          checkStatus === "present"
+            ? "st-present"
+            : checkStatus === "en_route"
+              ? "st-en-route"
+              : checkStatus === "went_early"
+                ? "st-went-early"
+                : checkStatus === "no_show"
+                  ? "st-no-show"
+                  : "";
         const chanBadge = seat.bmbLegBadge
           ? `<span class="chan">${escapeHtml(seat.bmbLegBadge)}</span>`
           : "";
@@ -1173,7 +1425,7 @@ function buildBoardingPrintHtml(params: {
 
         return `
           <tr class="${rowCheckClass}">
-            <td class="c-seat"><span class="seat-num">${escapeHtml(seat.label)}</span></td>
+            <td class="c-seat"><span class="seat-num ${seatNumStatusClass}">${escapeHtml(seat.label)}</span></td>
             <td class="c-res">
               <div class="badge-line">${chanBadge}${pickupBadge} <span class="bold">${escapeHtml(
                 seat.reservationBadgeCode || "—"
@@ -1254,14 +1506,26 @@ function buildBoardingPrintHtml(params: {
                 ? "checked"
                 : checkStatus === "en_route"
                   ? "en-route"
-                  : checkStatus === "no_show"
-                    ? "no-show"
-                    : "";
+                  : checkStatus === "went_early"
+                    ? "went-early"
+                    : checkStatus === "no_show"
+                      ? "no-show"
+                      : "";
+            const seatNumStatusClass =
+              checkStatus === "present"
+                ? "st-present"
+                : checkStatus === "en_route"
+                  ? "st-en-route"
+                  : checkStatus === "went_early"
+                    ? "st-went-early"
+                    : checkStatus === "no_show"
+                      ? "st-no-show"
+                      : "";
             return `
               <div class="seat-card ${cardCheckClass}">
                 <div class="seat-top">
                   <div class="seat-id">
-                    <span class="seat-num">${escapeHtml(seat.label)}</span>
+                    <span class="seat-num ${seatNumStatusClass}">${escapeHtml(seat.label)}</span>
                     ${seat.bmbLegBadge ? `<span class="chan">${escapeHtml(seat.bmbLegBadge)}</span>` : ""}
                     ${showPickupBadge ? `<span class="chan">Pickup</span>` : ""}
                   </div>
@@ -1363,6 +1627,7 @@ function buildBoardingPrintHtml(params: {
     }
     .seat-card.checked { background: #f0fdf4; }
     .seat-card.en-route { background: #f0f9ff; }
+    .seat-card.went-early { background: #fffbeb; }
     .seat-card.no-show { background: #fff1f2; }
     .seat-top {
       display: flex;
@@ -1385,6 +1650,10 @@ function buildBoardingPrintHtml(params: {
       border-radius: 2px;
       line-height: 1.1;
     }
+    .seat-num.st-present { background: #16a34a; }
+    .seat-num.st-en-route { background: #0284c7; }
+    .seat-num.st-went-early { background: #d97706; }
+    .seat-num.st-no-show { background: #e11d48; }
     .chan {
       display: inline-block;
       background: #5bc0de;
@@ -1417,6 +1686,7 @@ function buildBoardingPrintHtml(params: {
     .manifest-table tr { page-break-inside: avoid; break-inside: avoid; }
     .checked-row td { background: #f0fdf4; }
     .en-route-row td { background: #f0f9ff; }
+    .went-early-row td { background: #fffbeb; }
     .no-show-row td { background: #fff1f2; }
     .blank-row td { background: #f9f9f9; color: #777; }
     .c-seat, .c-status, .c-check { text-align: center !important; }
@@ -1435,7 +1705,9 @@ function buildBoardingPrintHtml(params: {
       holdCount > 0 ? ` • Hold: ${holdCount}` : ""
     } • ✓ បេន: ${presentCount}/${bookedSeats.length}${
       enRouteCount > 0 ? ` • ○ ឡើងតាមផ្លូវ: ${enRouteCount}` : ""
-    }${noShowCount > 0 ? ` • ✕ មិនឃើញ: ${noShowCount}` : ""} • Blank: ${blankCount}</div>
+    }${wentEarlyCount > 0 ? ` • &lt;--- ទៅមុន: ${wentEarlyCount}` : ""}${
+      noShowCount > 0 ? ` • ✕ មិនឃើញ: ${noShowCount}` : ""
+    } • Blank: ${blankCount}</div>
   </div>
   <div class="sub-bar">
     <div>
@@ -1719,6 +1991,12 @@ const ROW_SPAN_CLASS: Record<number, string> = {
 
 // ---- Compact phone-view helpers (Modern Grid, below lg breakpoint) ----
 
+function getDisplayCustomerName(passengerName: string): string {
+  const trimmed = passengerName.trim();
+  if (!trimmed || /^passenger$/i.test(trimmed)) return "";
+  return trimmed;
+}
+
 function shortenPhone(phone: string): string {
   const digits = phone.replace(/[\s-]/g, "");
   if (/^\+?855/.test(digits)) {
@@ -1829,6 +2107,7 @@ interface BoardingSheetSurfaceProps {
   annotationsRef: React.MutableRefObject<BoardingSheetAnnotations>;
   remoteAnnotationsSignal: BoardingSheetAnnotations | null;
   onSaveReservationDescription: SaveSeatDescriptionFn;
+  onPayReservation: PayReservationFn;
   onNotifyToast?: (msg: string) => void;
 }
 
@@ -1845,6 +2124,7 @@ function BoardingSheetSurface({
   annotationsRef,
   remoteAnnotationsSignal,
   onSaveReservationDescription,
+  onPayReservation,
   onNotifyToast,
 }: BoardingSheetSurfaceProps) {
   const [annotations, setAnnotations] = useState<BoardingSheetAnnotations>(() => {
@@ -1912,6 +2192,141 @@ function BoardingSheetSurface({
   const [openMenuSeat, setOpenMenuSeat] = useState<string | null>(null);
   const [editingDescSeat, setEditingDescSeat] = useState<string | null>(null);
   const [detailSeatLabel, setDetailSeatLabel] = useState<string | null>(null);
+  const [printingSeatLabel, setPrintingSeatLabel] = useState<string | null>(null);
+  const [driverPrintTarget, setDriverPrintTarget] = useState<{
+    targetId: string;
+    label: string;
+  } | null>(null);
+  const [payConfirmState, setPayConfirmState] = useState<{
+    seat: BoardingSeatData;
+    afterPayAction: AfterPayPrintAction;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
+  const printClickTimerRef = useRef<{ timerId: number; seatLabel: string } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (printClickTimerRef.current) {
+        window.clearTimeout(printClickTimerRef.current.timerId);
+        printClickTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const openPayConfirm = useCallback(
+    (seat: BoardingSeatData, afterPayAction: AfterPayPrintAction = null) => {
+      setOpenMenuSeat(null);
+      setPayConfirmState({ seat, afterPayAction, busy: false, error: null });
+    },
+    []
+  );
+
+  const runDirectOriginal80mmPrint = useCallback(
+    async (seat: BoardingSeatData) => {
+      const targetId = extractSeatPrintTargetId(seat);
+      if (!targetId) {
+        onNotifyToast?.("Missing reservation ID for printing.");
+        return;
+      }
+      setPrintingSeatLabel(seat.label);
+      try {
+        const res = await fetch(
+          `/api/bookmebus/reservations/${encodeURIComponent(targetId)}/print`,
+          { cache: "no-store" }
+        );
+        const json = (await res.json()) as {
+          ok?: boolean;
+          requiresPayment?: boolean;
+          data?: BookMeBusPrintData;
+          message?: string;
+        };
+        if (json.requiresPayment) {
+          openPayConfirm(seat, "print_original");
+          return;
+        }
+        if (!res.ok || !json.ok || !json.data?.receiptMainHtml) {
+          onNotifyToast?.(json.message || "Failed to load 80mm receipt from BookMeBus.");
+          return;
+        }
+        print80mmReceiptHtml(
+          json.data.receiptMainHtml,
+          `${json.data.reservationNo} — 80mm Receipt`
+        );
+      } catch (err) {
+        onNotifyToast?.(
+          err instanceof Error ? err.message : "Network error loading 80mm receipt."
+        );
+      } finally {
+        setPrintingSeatLabel((prev) => (prev === seat.label ? null : prev));
+      }
+    },
+    [onNotifyToast, openPayConfirm]
+  );
+
+  const openDriverPrintModalForSeat = useCallback((seat: BoardingSeatData) => {
+    const targetId = extractSeatPrintTargetId(seat);
+    if (!targetId) {
+      onNotifyToast?.("Missing reservation ID for Driver Print.");
+      return;
+    }
+    setDriverPrintTarget({
+      targetId,
+      label: seat.reservationBadgeCode || seat.reservationNumber || `Seat ${seat.label}`,
+    });
+  }, [onNotifyToast]);
+
+  const handlePrintButtonClick = useCallback(
+    (seat: BoardingSeatData) => {
+      const pending = printClickTimerRef.current;
+      if (pending && pending.seatLabel === seat.label) {
+        window.clearTimeout(pending.timerId);
+        printClickTimerRef.current = null;
+        if (seat.status === "on_hold") {
+          openPayConfirm(seat, "print_custom");
+        } else {
+          openDriverPrintModalForSeat(seat);
+        }
+        return;
+      }
+
+      if (pending) {
+        window.clearTimeout(pending.timerId);
+        printClickTimerRef.current = null;
+      }
+
+      const timerId = window.setTimeout(() => {
+        printClickTimerRef.current = null;
+        if (seat.status === "on_hold") {
+          openPayConfirm(seat, "print_original");
+        } else {
+          void runDirectOriginal80mmPrint(seat);
+        }
+      }, DBLCLICK_PRINT_WINDOW_MS);
+
+      printClickTimerRef.current = { timerId, seatLabel: seat.label };
+    },
+    [openDriverPrintModalForSeat, openPayConfirm, runDirectOriginal80mmPrint]
+  );
+
+  const handleConfirmPaySeat = useCallback(async () => {
+    if (!payConfirmState || payConfirmState.busy) return;
+    const { seat, afterPayAction } = payConfirmState;
+    setPayConfirmState((prev) => (prev ? { ...prev, busy: true, error: null } : null));
+    const res = await onPayReservation(seat);
+    if (!res.ok) {
+      setPayConfirmState((prev) =>
+        prev ? { ...prev, busy: false, error: res.message || "Payment failed." } : null
+      );
+      return;
+    }
+    setPayConfirmState(null);
+    if (afterPayAction === "print_original") {
+      void runDirectOriginal80mmPrint({ ...seat, status: "paid", reservationStatusText: "PAID" });
+    } else if (afterPayAction === "print_custom") {
+      openDriverPrintModalForSeat({ ...seat, status: "paid", reservationStatusText: "PAID" });
+    }
+  }, [onPayReservation, openDriverPrintModalForSeat, payConfirmState, runDirectOriginal80mmPrint]);
 
   const openSeatDetailModal = useCallback(
     (seatLabel: string, startEditingDescription = false) => {
@@ -2062,6 +2477,9 @@ function BoardingSheetSurface({
   const enRouteCount = bookedSeats.filter(
     (s) => getSeatCheckStatus(annotations, s.label) === "en_route"
   ).length;
+  const wentEarlyCount = bookedSeats.filter(
+    (s) => getSeatCheckStatus(annotations, s.label) === "went_early"
+  ).length;
   const noShowCount = bookedSeats.filter(
     (s) => getSeatCheckStatus(annotations, s.label) === "no_show"
   ).length;
@@ -2089,12 +2507,36 @@ function BoardingSheetSurface({
       onStartEditDesc={() => setEditingDescSeat(`modal:${detailSeat.label}`)}
       onCancelEditDesc={() => setEditingDescSeat(null)}
       onSaveDescription={handleSaveSeatDescriptionWithFallback}
+      printingSeatLabel={printingSeatLabel}
+      onOpenPayConfirm={openPayConfirm}
+      onPrintButtonClick={handlePrintButtonClick}
       onClose={() => {
         if (editingDescSeat === `modal:${detailSeat.label}`) {
           setEditingDescSeat(null);
         }
         setDetailSeatLabel(null);
       }}
+    />
+  ) : null;
+
+  const payConfirmModalEl = payConfirmState ? (
+    <PaySeatConfirmModal
+      seat={payConfirmState.seat}
+      afterPayAction={payConfirmState.afterPayAction}
+      busy={payConfirmState.busy}
+      error={payConfirmState.error}
+      onConfirm={() => void handleConfirmPaySeat()}
+      onCancel={() => {
+        if (!payConfirmState.busy) setPayConfirmState(null);
+      }}
+    />
+  ) : null;
+
+  const driverPrintModalEl = driverPrintTarget ? (
+    <DriverPrintModal
+      targetId={driverPrintTarget.targetId}
+      reservationLabel={driverPrintTarget.label}
+      onClose={() => setDriverPrintTarget(null)}
     />
   ) : null;
 
@@ -2143,6 +2585,11 @@ function BoardingSheetSurface({
               {enRouteCount > 0 && (
                 <span className="rounded border border-[#7dd3fc] bg-[#e0f2fe] px-2 py-0.5 font-semibold text-[#075985]">
                   ○ ឡើងតាមផ្លូវ: {enRouteCount}
+                </span>
+              )}
+              {wentEarlyCount > 0 && (
+                <span className="rounded border border-[#f5d58c] bg-[#fffbeb] px-2 py-0.5 font-semibold text-[#92400e]">
+                  &lt;--- ទៅមុន: {wentEarlyCount}
                 </span>
               )}
               {noShowCount > 0 && (
@@ -2237,9 +2684,11 @@ function BoardingSheetSurface({
                         ? "bg-[#f0fdf4]"
                         : checkStatus === "en_route"
                           ? "bg-[#f0f9ff]"
-                          : checkStatus === "no_show"
-                            ? "bg-[#fff1f2]"
-                            : "bg-white",
+                          : checkStatus === "went_early"
+                            ? "bg-[#fffbeb]"
+                            : checkStatus === "no_show"
+                              ? "bg-[#fff1f2]"
+                              : "bg-white",
                       alert?.kind === "new_booking"
                         ? "ring-2 ring-inset ring-emerald-500"
                         : alert?.kind === "seat_changed"
@@ -2262,7 +2711,10 @@ function BoardingSheetSurface({
                         <SeatNumberBadge
                           label={seat.label}
                           onOpenDetail={(label) => openSeatDetailModal(label, false)}
-                          className="inline-flex min-w-[26px] items-center justify-center rounded-[3px] bg-[#337ab7] px-2 py-0.5 text-[14px] font-bold leading-none text-white"
+                          className={cn(
+                            "inline-flex min-w-[26px] items-center justify-center rounded-[3px] px-2 py-0.5 text-[14px] font-bold leading-none",
+                            getBmbSeatNumberColorClass(checkStatus)
+                          )}
                         />
                         {seat.status !== "blank" && seat.bmbLegBadge && (
                           <span className="inline-flex items-center rounded-[3px] bg-[#5bc0de] px-2 py-0.5 text-[14px] font-semibold leading-none text-white">
@@ -2304,14 +2756,17 @@ function BoardingSheetSurface({
                             }}
                             title="Select passenger status"
                             className={cn(
-                              "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border text-[14px] font-bold transition",
+                              "inline-flex h-6 min-w-6 shrink-0 items-center justify-center whitespace-nowrap rounded-[3px] border px-1 font-bold leading-none transition",
+                              checkStatus === "went_early" ? "text-[11px] tracking-tighter" : "text-[14px]",
                               checkStatus === "present"
                                 ? "border-[#16a34a] bg-[#16a34a] text-white"
                                 : checkStatus === "en_route"
                                   ? "border-[#0284c7] bg-[#0284c7] text-white"
-                                  : checkStatus === "no_show"
-                                    ? "border-[#e11d48] bg-[#e11d48] text-white"
-                                    : "border-[#cccccc] bg-white text-[#cccccc] hover:border-[#16a34a] hover:text-[#16a34a]"
+                                  : checkStatus === "went_early"
+                                    ? "border-[#d97706] bg-[#d97706] text-white"
+                                    : checkStatus === "no_show"
+                                      ? "border-[#e11d48] bg-[#e11d48] text-white"
+                                      : "border-[#cccccc] bg-white text-[#cccccc] hover:border-[#16a34a] hover:text-[#16a34a]"
                             )}
                           >
                             {getSeatStatusSymbol(checkStatus)}
@@ -2415,18 +2870,49 @@ function BoardingSheetSurface({
                           {seat.direction || `${grid.originName} - ${grid.destinationName}`}
                         </div>
 
-                        <div>
-                          <span className="italic text-[#777777]">Status:</span>{" "}
-                          <span
-                            className={cn(
-                              "font-extrabold",
-                              seat.status === "on_hold"
-                                ? "rounded bg-amber-100 px-1.5 text-amber-900"
-                                : "text-[#111111]"
-                            )}
-                          >
-                            {seat.reservationStatusText || seat.status}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <div>
+                            <span className="italic text-[#777777]">Status:</span>{" "}
+                            <span
+                              className={cn(
+                                "font-extrabold",
+                                seat.status === "on_hold"
+                                  ? "rounded bg-amber-100 px-1.5 text-amber-900"
+                                  : "text-[#111111]"
+                              )}
+                            >
+                              {seat.reservationStatusText || seat.status}
+                            </span>
+                          </div>
+                          {(seat.reservationNumber || seat.reservationUrl) && (
+                            <span className="hidden items-center gap-1 lg:inline-flex">
+                              {seat.status === "on_hold" && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openPayConfirm(seat, null);
+                                  }}
+                                  title="Mark ON_HOLD reservation as PAID on BookMeBus"
+                                  className="rounded-[3px] border border-[#d97706] bg-[#f59e0b] px-1.5 py-0.5 text-[11.5px] font-bold text-white hover:bg-[#d97706]"
+                                >
+                                  💳 Pay
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={printingSeatLabel === seat.label}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handlePrintButtonClick(seat);
+                                }}
+                                title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
+                                className="rounded-[3px] border border-[#cccccc] bg-[#f9f9f9] px-1.5 py-0.5 text-[11.5px] font-bold text-[#333333] hover:border-[#337ab7] hover:bg-[#eef6fc] hover:text-[#337ab7] disabled:opacity-50"
+                              >
+                                🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
+                              </button>
+                            </span>
+                          )}
                         </div>
                       </div>
                     )}
@@ -2479,6 +2965,8 @@ function BoardingSheetSurface({
           </div>
         </div>
         {detailModalEl}
+        {payConfirmModalEl}
+        {driverPrintModalEl}
       </div>
     );
   }
@@ -2527,6 +3015,11 @@ function BoardingSheetSurface({
           {enRouteCount > 0 && (
             <span className="rounded-md bg-sky-100 px-2 py-1 font-semibold text-sky-800 dark:bg-sky-950/80 dark:text-sky-200">
               ○ ឡើងតាមផ្លូវ: {enRouteCount}
+            </span>
+          )}
+          {wentEarlyCount > 0 && (
+            <span className="rounded-md bg-amber-100 px-2 py-1 font-semibold text-amber-800 dark:bg-amber-950/80 dark:text-amber-200">
+              &lt;--- ទៅមុន: {wentEarlyCount}
             </span>
           )}
           {noShowCount > 0 && (
@@ -2584,18 +3077,23 @@ function BoardingSheetSurface({
                                 ? "bg-emerald-50"
                                 : checkStatus === "en_route"
                                   ? "bg-sky-50"
-                                  : checkStatus === "no_show"
-                                    ? "bg-rose-50"
-                                    : seat.status === "blank"
-                                      ? "bg-slate-50 text-slate-400"
-                                      : "bg-white"
+                                  : checkStatus === "went_early"
+                                    ? "bg-amber-50"
+                                    : checkStatus === "no_show"
+                                      ? "bg-rose-50"
+                                      : seat.status === "blank"
+                                        ? "bg-slate-50 text-slate-400"
+                                        : "bg-white"
                       )}
                     >
                       <td className="px-2.5 py-2 text-center align-top">
                         <SeatNumberBadge
                           label={seat.label}
                           onOpenDetail={(label) => openSeatDetailModal(label, false)}
-                          className="inline-flex h-7 min-w-7 items-center justify-center rounded bg-blue-600 px-2 text-[14px] font-bold text-white"
+                          className={cn(
+                            "inline-flex h-7 min-w-7 items-center justify-center rounded px-2 text-[14px] font-bold",
+                            getModernSeatNumberColorClass(checkStatus)
+                          )}
                         />
                       </td>
 
@@ -2718,18 +3216,49 @@ function BoardingSheetSurface({
                           </td>
 
                           <td className="px-2.5 py-2 text-center align-top">
-                            <span
-                              className={cn(
-                                "inline-block rounded px-2 py-0.5 text-[13px] font-extrabold uppercase",
-                                seat.status === "paid"
-                                  ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
-                                  : seat.status === "on_hold"
-                                    ? "border border-amber-300 bg-amber-100 font-extrabold text-amber-900"
-                                    : "bg-slate-200 font-bold text-slate-700"
+                            <div className="flex flex-col items-center gap-1">
+                              <span
+                                className={cn(
+                                  "inline-block rounded px-2 py-0.5 text-[13px] font-extrabold uppercase",
+                                  seat.status === "paid"
+                                    ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
+                                    : seat.status === "on_hold"
+                                      ? "border border-amber-300 bg-amber-100 font-extrabold text-amber-900"
+                                      : "bg-slate-200 font-bold text-slate-700"
+                                )}
+                              >
+                                {seat.reservationStatusText || seat.status}
+                              </span>
+                              {(seat.reservationNumber || seat.reservationUrl) && (
+                                <div className="hidden items-center gap-1 lg:inline-flex">
+                                  {seat.status === "on_hold" && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        openPayConfirm(seat, null);
+                                      }}
+                                      title="Mark ON_HOLD reservation as PAID on BookMeBus"
+                                      className="rounded border border-amber-400 bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-amber-600"
+                                    >
+                                      💳 Pay
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={printingSeatLabel === seat.label}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handlePrintButtonClick(seat);
+                                    }}
+                                    title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
+                                    className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
+                                  >
+                                    🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
+                                  </button>
+                                </div>
                               )}
-                            >
-                              {seat.reservationStatusText || seat.status}
-                            </span>
+                            </div>
                           </td>
 
                           <td className="relative px-2.5 py-2 text-center align-top">
@@ -2742,14 +3271,17 @@ function BoardingSheetSurface({
                               }}
                               title="Select passenger status"
                               className={cn(
-                                "inline-flex h-8 w-8 items-center justify-center rounded-md border text-[15.5px] font-bold transition",
+                                "inline-flex h-8 min-w-8 items-center justify-center whitespace-nowrap rounded-md border px-1.5 font-bold leading-none transition",
+                                checkStatus === "went_early" ? "text-[12px] tracking-tighter" : "text-[15.5px]",
                                 checkStatus === "present"
                                   ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                                   : checkStatus === "en_route"
-                                    ? "border-sky-600 bg-sky-600 text-white shadow-sm"
-                                    : checkStatus === "no_show"
-                                      ? "border-rose-600 bg-rose-600 text-white shadow-sm"
-                                      : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                                    ? "border-sky-500 bg-sky-500 text-white shadow-sm"
+                                    : checkStatus === "went_early"
+                                      ? "border-amber-500 bg-amber-500 text-white shadow-sm"
+                                      : checkStatus === "no_show"
+                                        ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                                        : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
                               )}
                             >
                               {getSeatStatusSymbol(checkStatus)}
@@ -2849,9 +3381,11 @@ function BoardingSheetSurface({
                               ? "border-emerald-400 bg-emerald-50"
                               : checkStatus === "en_route"
                                 ? "border-sky-400 bg-sky-50"
-                                : checkStatus === "no_show"
-                                  ? "border-rose-400 bg-rose-50"
-                                  : "border-slate-300 bg-white"
+                                : checkStatus === "went_early"
+                                  ? "border-amber-400 bg-amber-50"
+                                  : checkStatus === "no_show"
+                                    ? "border-rose-400 bg-rose-50"
+                                    : "border-slate-300 bg-white"
                     )}
                   >
                     {isMenuOpen && seat.status !== "blank" && (
@@ -2861,13 +3395,16 @@ function BoardingSheetSurface({
                         onSelect={(status) => handleSelectSeatStatus(seat.label, status)}
                       />
                     )}
-                    {/* Compact phone view (< lg): seat, status, phone, ticket type, issuer, full description */}
+                    {/* Compact phone view (< lg): seat, status, customer name, phone, ticket type, issuer, full description */}
                     <div className="flex flex-1 select-text flex-col gap-0.5 p-1 text-[10px] leading-tight lg:hidden">
                       <div className="flex items-center justify-between gap-0.5">
                         <SeatNumberBadge
                           label={seat.label}
                           onOpenDetail={(label) => openSeatDetailModal(label, false)}
-                          className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded bg-blue-600 px-1 text-[10.5px] font-bold text-white"
+                          className={cn(
+                            "inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded px-1 text-[10.5px] font-bold",
+                            getModernSeatNumberColorClass(checkStatus)
+                          )}
                         />
                         {seat.status !== "blank" && (
                           <span
@@ -2897,14 +3434,17 @@ function BoardingSheetSurface({
                             }}
                             title="Select passenger status"
                             className={cn(
-                              "relative z-20 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded border text-[11px] font-bold",
+                              "relative z-20 inline-flex h-5 min-w-5 shrink-0 items-center justify-center whitespace-nowrap rounded border px-0.5 font-bold leading-none",
+                              checkStatus === "went_early" ? "text-[9px] tracking-tighter" : "text-[11px]",
                               checkStatus === "present"
                                 ? "border-emerald-600 bg-emerald-600 text-white"
                                 : checkStatus === "en_route"
-                                  ? "border-sky-600 bg-sky-600 text-white"
-                                  : checkStatus === "no_show"
-                                    ? "border-rose-600 bg-rose-600 text-white"
-                                    : "border-slate-300 bg-white text-slate-400"
+                                  ? "border-sky-500 bg-sky-500 text-white"
+                                  : checkStatus === "went_early"
+                                    ? "border-amber-500 bg-amber-500 text-white"
+                                    : checkStatus === "no_show"
+                                      ? "border-rose-600 bg-rose-600 text-white"
+                                      : "border-slate-300 bg-white text-slate-400"
                             )}
                           >
                             {getSeatStatusSymbol(checkStatus)}
@@ -2918,6 +3458,14 @@ function BoardingSheetSurface({
                         </div>
                       ) : (
                         <>
+                          {getDisplayCustomerName(seat.passengerName) && (
+                            <div
+                              style={{ fontFamily: KHMER_BATTAMBANG_FONT_FAMILY }}
+                              className="break-words text-[10.5px] font-bold leading-tight text-slate-950"
+                            >
+                              {getDisplayCustomerName(seat.passengerName)}
+                            </div>
+                          )}
                           {seat.phone && (
                             <div className="font-mono text-[10px] font-semibold text-slate-800">
                               {shortenPhone(seat.phone)}
@@ -2959,7 +3507,10 @@ function BoardingSheetSurface({
                           <SeatNumberBadge
                             label={seat.label}
                             onOpenDetail={(label) => openSeatDetailModal(label, false)}
-                            className="inline-flex h-6 min-w-6 items-center justify-center rounded bg-blue-600 px-2 text-[13px] font-bold text-white"
+                            className={cn(
+                              "inline-flex h-6 min-w-6 items-center justify-center rounded px-2 text-[13px] font-bold",
+                              getModernSeatNumberColorClass(checkStatus)
+                            )}
                           />
                           {seat.status !== "blank" && seat.channelBadge && (
                             <span
@@ -2992,14 +3543,17 @@ function BoardingSheetSurface({
                             }}
                             title="Select passenger status"
                             className={cn(
-                              "relative z-20 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[14.5px] font-bold transition",
+                              "relative z-20 inline-flex h-7 min-w-7 shrink-0 items-center justify-center whitespace-nowrap rounded-md border px-1 font-bold leading-none transition",
+                              checkStatus === "went_early" ? "text-[11.5px] tracking-tighter" : "text-[14.5px]",
                               checkStatus === "present"
                                 ? "border-emerald-600 bg-emerald-600 text-white shadow-sm"
                                 : checkStatus === "en_route"
-                                  ? "border-sky-600 bg-sky-600 text-white shadow-sm"
-                                  : checkStatus === "no_show"
-                                    ? "border-rose-600 bg-rose-600 text-white shadow-sm"
-                                    : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
+                                  ? "border-sky-500 bg-sky-500 text-white shadow-sm"
+                                  : checkStatus === "went_early"
+                                    ? "border-amber-500 bg-amber-500 text-white shadow-sm"
+                                    : checkStatus === "no_show"
+                                      ? "border-rose-600 bg-rose-600 text-white shadow-sm"
+                                      : "border-slate-300 bg-white text-slate-400 hover:border-emerald-500 hover:text-emerald-600"
                             )}
                           >
                             {getSeatStatusSymbol(checkStatus)}
@@ -3109,11 +3663,39 @@ function BoardingSheetSurface({
                             />
                           </div>
 
-                          <div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-1.5 text-[12px]">
-                            <span className="text-slate-500">
+                          <div className="mt-auto flex flex-wrap items-center justify-between gap-1 border-t border-slate-100 pt-1.5 text-[12px]">
+                            <span className="shrink-0 text-slate-500">
                               {seat.direction || `${grid.originName} - ${grid.destinationName}`}
                             </span>
-                            <span className="flex items-center gap-1.5">
+                            <span className="flex flex-wrap items-center justify-end gap-1">
+                              {seat.status === "on_hold" &&
+                                (seat.reservationNumber || seat.reservationUrl) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openPayConfirm(seat, null);
+                                    }}
+                                    title="Mark ON_HOLD reservation as PAID on BookMeBus"
+                                    className="relative z-20 inline-flex items-center gap-0.5 rounded border border-amber-400 bg-amber-500 px-1.5 py-0.5 text-[11.5px] font-bold leading-none text-white transition hover:bg-amber-600"
+                                  >
+                                    💳 Pay
+                                  </button>
+                                )}
+                              {(seat.reservationNumber || seat.reservationUrl) && (
+                                <button
+                                  type="button"
+                                  disabled={printingSeatLabel === seat.label}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePrintButtonClick(seat);
+                                  }}
+                                  title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
+                                  className="relative z-20 inline-flex items-center gap-0.5 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[11.5px] font-bold leading-none text-slate-700 transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
+                                >
+                                  🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
+                                </button>
+                              )}
                               <span
                                 className={cn(
                                   "rounded px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-wide",
@@ -3190,6 +3772,8 @@ function BoardingSheetSurface({
         </div>
       </div>
       {detailModalEl}
+      {payConfirmModalEl}
+      {driverPrintModalEl}
     </div>
   );
 }
@@ -3510,6 +4094,78 @@ export function BoardingWorkspace({
     [fetchLiveGrid]
   );
 
+  const handlePayReservation = useCallback<PayReservationFn>(
+    async (seat) => {
+      const normalizedNumber = seat.reservationNumber.replace(/^R-/i, "").trim();
+      try {
+        const res = await fetch("/api/bookmebus/boarding/pay", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reservationNumber: normalizedNumber,
+            reservationUrl: seat.reservationUrl,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          authenticated?: boolean;
+          message?: string;
+        };
+        if (data.authenticated === false) {
+          setAuthStatus((prev) => ({ ...prev, hasSavedSession: false }));
+        }
+        if (!res.ok || !data.ok) {
+          return {
+            ok: false,
+            message: data.message || "Failed to mark reservation as PAID on BookMeBus.",
+          };
+        }
+
+        setGrid((prev) => ({
+          ...prev,
+          cells: prev.cells.map((row) =>
+            row.map((cell) => {
+              if (!cell) return null;
+              const matchesByNumber =
+                Boolean(normalizedNumber) &&
+                cell.reservationNumber.replace(/^R-/i, "").trim() === normalizedNumber;
+              const matchesByUrl =
+                !normalizedNumber &&
+                Boolean(seat.reservationUrl) &&
+                cell.reservationUrl === seat.reservationUrl;
+              const matchesSameSeat = cell.label === seat.label;
+              if (!matchesByNumber && !matchesByUrl && !matchesSameSeat) return cell;
+              const updated: BoardingSeatData = {
+                ...cell,
+                status: "paid",
+                rawStatus: 1,
+                reservationStatusText: "PAID",
+              };
+              return {
+                ...updated,
+                fingerprint: computeClientSeatFingerprint(updated, updated.description),
+              };
+            })
+          ),
+        }));
+        setLiveToast(
+          `Marked #${normalizedNumber || seat.label} as PAID on BookMeBus`
+        );
+        void fetchLiveGrid({ silent: true });
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : "Failed to mark reservation as PAID on BookMeBus.",
+        };
+      }
+    },
+    [fetchLiveGrid]
+  );
+
   const openLogin = onExternalOpenLogin ?? (() => setShowLoginModal(true));
 
   const handlePrintDepartureList = useCallback(() => {
@@ -3714,6 +4370,7 @@ export function BoardingWorkspace({
           annotationsRef={annotationsRef}
           remoteAnnotationsSignal={remoteAnnotationsSignal}
           onSaveReservationDescription={handleSaveReservationDescription}
+          onPayReservation={handlePayReservation}
           onNotifyToast={setLiveToast}
         />
       )}

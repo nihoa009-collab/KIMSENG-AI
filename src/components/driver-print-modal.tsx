@@ -13,31 +13,7 @@ interface DriverPrintModalProps {
   onClose: () => void;
 }
 
-const PRESETS_STORAGE_KEY = "ks_driver_print_presets_v1";
 const FONT_SIZE_STORAGE_KEY = "ks_driver_print_font_size_v2";
-
-const DEFAULT_PRESETS = [
-  "ចាំច្រមុះជ្រូកស្ទឹងមានជ័យ",
-  "ចាំតេឡាហួសស្ពានដែក",
-  "ចាំមុខផ្សារ",
-  "ខលទៅគាត់មុនផង",
-];
-
-function readStoredPresets(): string[] {
-  if (typeof window === "undefined") return DEFAULT_PRESETS;
-  try {
-    const raw = window.localStorage.getItem(PRESETS_STORAGE_KEY);
-    if (!raw) return DEFAULT_PRESETS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      const cleaned = parsed.map((v) => String(v).trim()).filter(Boolean);
-      return cleaned.length > 0 ? cleaned : DEFAULT_PRESETS;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return DEFAULT_PRESETS;
-}
 
 function readStoredFontSize(): 16 | 20 | 24 {
   if (typeof window === "undefined") return 16;
@@ -113,6 +89,63 @@ const RECEIPT_PRINT_CSS = `
   }
 `;
 
+export function print80mmReceiptHtml(receiptMainHtml: string, title = "80mm Receipt"): void {
+  if (typeof document === "undefined") return;
+  const docHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${title.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</title>
+  <link href="https://fonts.googleapis.com/css?family=Khmer" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Khmer:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>${RECEIPT_PRINT_CSS}</style>
+</head>
+<body>${receiptMainHtml}</body>
+</html>`;
+
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+
+  let printed = false;
+  const cleanup = () => {
+    window.setTimeout(() => iframe.remove(), 1500);
+  };
+  const runPrint = () => {
+    if (printed) return;
+    printed = true;
+    try {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    } catch {
+      // ignore print errors
+    } finally {
+      cleanup();
+    }
+  };
+
+  iframe.onload = () => {
+    const win = iframe.contentWindow;
+    const fontsReady = win?.document?.fonts?.ready;
+    if (fontsReady) {
+      Promise.race([
+        fontsReady,
+        new Promise((resolve) => window.setTimeout(resolve, 700)),
+      ]).then(() => window.setTimeout(runPrint, 80));
+    } else {
+      window.setTimeout(runPrint, 250);
+    }
+  };
+
+  iframe.srcdoc = docHtml;
+}
+
 export function DriverPrintModal({
   targetId,
   reservationLabel,
@@ -125,9 +158,10 @@ export function DriverPrintModal({
   const [phoneText, setPhoneText] = useState("");
   const [locationText, setLocationText] = useState("");
   const [fontSizePx, setFontSizePx] = useState<16 | 20 | 24>(readStoredFontSize);
-  const [presets, setPresets] = useState<string[]>(readStoredPresets);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const locationTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const suggestHostRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!targetId) return;
@@ -275,16 +309,46 @@ export function DriverPrintModal({
     };
   }, []);
 
-  if (!targetId) return null;
+  useEffect(() => {
+    if (!targetId || !printData || loading) return;
+    let handle: { element: HTMLElement; refresh: () => void; destroy: () => void } | null = null;
+    const tryMount = () => {
+      if (handle) return;
+      const ta = locationTextareaRef.current;
+      const host = suggestHostRef.current;
+      const api = typeof window !== "undefined" ? (window as unknown as {
+        __ksKhmerSuggest?: {
+          mountInlinePanel?: (
+            textarea: HTMLTextAreaElement,
+            options?: { maxRows?: number; onValueChange?: () => void }
+          ) => { element: HTMLElement; refresh: () => void; destroy: () => void };
+        };
+      }).__ksKhmerSuggest : undefined;
+      if (!ta || !host || !api?.mountInlinePanel) return;
+      host.innerHTML = "";
+      handle = api.mountInlinePanel(ta, {
+        maxRows: 3,
+        onValueChange: () => {
+          setLocationText(ta.value);
+        },
+      });
+      host.appendChild(handle.element);
+      window.requestAnimationFrame(() => {
+        handle?.refresh();
+      });
+    };
+    tryMount();
+    window.addEventListener("ks-khmer-suggest-ready", tryMount);
+    return () => {
+      window.removeEventListener("ks-khmer-suggest-ready", tryMount);
+      if (handle) {
+        handle.destroy();
+        handle = null;
+      }
+    };
+  }, [targetId, printData, loading]);
 
-  const savePresets = (next: string[]) => {
-    setPresets(next);
-    try {
-      window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  };
+  if (!targetId) return null;
 
   const handleFontSizeChange = (size: 16 | 20 | 24) => {
     setFontSizePx(size);
@@ -292,25 +356,6 @@ export function DriverPrintModal({
       window.localStorage.setItem(FONT_SIZE_STORAGE_KEY, String(size));
     } catch {
       // ignore
-    }
-  };
-
-  const handleSaveCurrentPreset = () => {
-    const val = locationText.trim();
-    if (!val || presets.includes(val)) return;
-    savePresets([val, ...presets].slice(0, 20));
-  };
-
-  const handleRemovePreset = (preset: string) => {
-    savePresets(presets.filter((p) => p !== preset));
-  };
-
-  const handleChipClick = (preset: string) => {
-    const cur = locationText.trim();
-    if (!cur) {
-      setLocationText(preset);
-    } else if (!cur.includes(preset)) {
-      setLocationText(`${cur}\n${preset}`);
     }
   };
 
@@ -404,10 +449,16 @@ export function DriverPrintModal({
                     </div>
                   </div>
                   <textarea
+                    ref={locationTextareaRef}
+                    data-ks-desc-inline="true"
                     rows={3}
                     value={locationText}
                     onChange={(e) => setLocationText(e.target.value)}
                     placeholder="Auto-detected Khmer wait location appears here, or paste/edit manually..."
+                    style={{
+                      fontFamily:
+                        '"Khmer OS Battambang", var(--font-battambang), "Battambang", "Noto Sans Khmer", sans-serif',
+                    }}
                     className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-base font-semibold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -433,47 +484,11 @@ export function DriverPrintModal({
                     >
                       Clear
                     </button>
-                    <button
-                      type="button"
-                      disabled={!locationText.trim() || presets.includes(locationText.trim())}
-                      onClick={handleSaveCurrentPreset}
-                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
-                    >
-                      + Save Quick Chip
-                    </button>
                   </div>
                 </div>
 
-                {/* Quick Chips */}
-                <div>
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                    Quick Wait Locations (Click to add)
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {presets.map((preset) => (
-                      <span
-                        key={preset}
-                        className="inline-flex items-center overflow-hidden rounded-full border border-slate-200 bg-slate-100 text-xs dark:border-slate-700 dark:bg-slate-800"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleChipClick(preset)}
-                          className="px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-200 dark:text-slate-200 dark:hover:bg-slate-700"
-                        >
-                          {preset}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemovePreset(preset)}
-                          title="Remove chip"
-                          className="border-l border-slate-200 px-1.5 py-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:border-slate-700 dark:hover:bg-rose-950/50"
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                </div>
+                {/* Two-Part Khmer Wait Words Suggestion Panel */}
+                <div ref={suggestHostRef} />
 
                 {/* Original Description Reference */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950">

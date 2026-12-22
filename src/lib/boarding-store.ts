@@ -130,7 +130,10 @@ export function sanitizeBoardingAnnotations(
     for (const [seatLabel, status] of Object.entries(raw.seatStatuses).slice(0, MAX_CELL_KEYS)) {
       if (
         /^[A-Za-z0-9_-]{1,20}$/.test(seatLabel) &&
-        (status === "present" || status === "en_route" || status === "no_show")
+        (status === "present" ||
+          status === "en_route" ||
+          status === "went_early" ||
+          status === "no_show")
       ) {
         seatStatuses[seatLabel] = status;
       }

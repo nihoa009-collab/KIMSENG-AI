@@ -1148,6 +1148,287 @@ export async function updateBookMeBusReservationDescription(params: {
   };
 }
 
+async function payReservationHttp(
+  session: BookMeBusSessionData,
+  obfuscatedId: string
+): Promise<{
+  ok: boolean;
+  authExpired?: boolean;
+  notFound?: boolean;
+  error?: string;
+}> {
+  const fetchCsrfFromDetail = async (
+    baseCookies: Record<string, string>
+  ): Promise<{
+    cookies: Record<string, string>;
+    csrfToken: string;
+    authExpired?: boolean;
+    notFound?: boolean;
+    error?: string;
+  }> => {
+    const detailUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(
+      obfuscatedId
+    )}?cur_code=usd`;
+    const detailRes = await fetch(detailUrl, {
+      headers: { Cookie: cookieHeader(baseCookies) },
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (isAuthRedirectOrDenied(detailRes)) {
+      return { cookies: baseCookies, csrfToken: "", authExpired: true, error: "BookMeBus session expired." };
+    }
+    if (detailRes.status === 404) {
+      return { cookies: baseCookies, csrfToken: "", notFound: true, error: "Reservation was not found on BookMeBus." };
+    }
+    if (!detailRes.ok) {
+      return { cookies: baseCookies, csrfToken: "", error: `Failed to load reservation page (HTTP ${detailRes.status}).` };
+    }
+    const html = await detailRes.text();
+    const csrf = extractCsrfFromHtml(html);
+    return {
+      cookies: mergeCookies(baseCookies, detailRes),
+      csrfToken: csrf,
+    };
+  };
+
+  let activeCookies = session.cookies;
+  let csrfToken = session.csrfToken;
+
+  if (!csrfToken) {
+    const fetched = await fetchCsrfFromDetail(activeCookies);
+    if (fetched.authExpired) return { ok: false, authExpired: true, error: fetched.error };
+    if (fetched.notFound) return { ok: false, notFound: true, error: fetched.error };
+    if (fetched.error) return { ok: false, error: fetched.error };
+    activeCookies = fetched.cookies;
+    csrfToken = fetched.csrfToken;
+  }
+
+  const payUrl = `${BOOKMEBUS_BASE_URL}/en/admin/reservation_payments/${encodeURIComponent(
+    obfuscatedId
+  )}?cur_code=usd`;
+
+  const doPut = (cookies: Record<string, string>, token: string) =>
+    fetch(payUrl, {
+      method: "PUT",
+      headers: {
+        Cookie: cookieHeader(cookies),
+        "X-Requested-With": "XMLHttpRequest",
+        "X-CSRF-Token": token,
+        Accept: "application/json, text/javascript, */*; q=0.01",
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        Referer: `${BOOKMEBUS_BASE_URL}/en/admin/sell_tickets?cur_code=usd`,
+      },
+      body: "",
+      redirect: "manual",
+      signal: AbortSignal.timeout(12000),
+    });
+
+  let payRes = await doPut(activeCookies, csrfToken);
+
+  if (isAuthRedirectOrDenied(payRes) && payRes.status !== 403) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  }
+
+  // Retry once with a fresh CSRF token if Rails rejects the stale token (422/403)
+  if (payRes.status === 422 || payRes.status === 403) {
+    const refreshed = await fetchCsrfFromDetail(activeCookies);
+    if (refreshed.authExpired) return { ok: false, authExpired: true, error: refreshed.error };
+    if (refreshed.notFound) return { ok: false, notFound: true, error: refreshed.error };
+    if (refreshed.error) return { ok: false, error: refreshed.error };
+    activeCookies = refreshed.cookies;
+    csrfToken = refreshed.csrfToken;
+    payRes = await doPut(activeCookies, csrfToken);
+  }
+
+  if (isAuthRedirectOrDenied(payRes)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired while confirming payment." };
+  }
+
+  if (payRes.status === 404) {
+    return { ok: false, notFound: true, error: "Reservation payment endpoint was not found on BookMeBus." };
+  }
+
+  const rawText = await payRes.text().catch(() => "");
+  if (rawText) {
+    try {
+      const json = JSON.parse(rawText) as {
+        error?: string;
+        message?: string;
+        error_message?: string;
+        errors?: Record<string, unknown> | string[];
+      };
+      if (json.error) {
+        return { ok: false, error: String(json.error) };
+      }
+      if (json.error_message) {
+        return { ok: false, error: String(json.error_message) };
+      }
+      if (Array.isArray(json.errors) && json.errors.length > 0) {
+        return { ok: false, error: json.errors.map(String).join("; ") };
+      }
+      if (json.errors && typeof json.errors === "object" && Object.keys(json.errors).length > 0) {
+        const flat = Object.entries(json.errors)
+          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`)
+          .join("; ");
+        return { ok: false, error: flat || "BookMeBus rejected payment confirmation." };
+      }
+    } catch {
+      // Non-JSON success/redirect response is fine if HTTP < 400
+    }
+  }
+
+  if (payRes.status >= 400) {
+    return {
+      ok: false,
+      error: rawText.slice(0, 180) || `Payment confirmation failed (HTTP ${payRes.status}).`,
+    };
+  }
+
+  return { ok: true };
+}
+
+export interface PayReservationResult {
+  ok: boolean;
+  authenticated: boolean;
+  reservationNumber: string;
+  durationMs: number;
+  message: string;
+}
+
+export async function payBookMeBusReservation(params: {
+  reservationNumber: string;
+  reservationUrl?: string;
+  deviceId?: string | null;
+}): Promise<PayReservationResult> {
+  const startedAt = Date.now();
+  const scopeKey = resolveDeviceScope(params.deviceId) ?? ENV_SCOPE_KEY;
+  const pnrDigits = params.reservationNumber.replace(/^R-/i, "").trim();
+
+  const auth = await ensureSession(params.deviceId);
+  if (!auth.ok) {
+    return {
+      ok: false,
+      authenticated: false,
+      reservationNumber: pnrDigits,
+      durationMs: Date.now() - startedAt,
+      message: auth.message,
+    };
+  }
+
+  let session = auth.session;
+  const candidateToken = extractReservationTokenFromUrl(params.reservationUrl);
+
+  const tryPay = async (obfuscatedId: string) => {
+    let res = await payReservationHttp(session, obfuscatedId);
+    if (!res.ok && res.authExpired) {
+      clearCachedSession(scopeKey);
+      const refreshed = await refreshSessionOrRelogin(session, params.deviceId);
+      if (!refreshed.ok) {
+        return {
+          ok: false as const,
+          authenticated: false,
+          error: refreshed.message,
+        };
+      }
+      session = refreshed.session;
+      res = await payReservationHttp(session, obfuscatedId);
+    }
+    return {
+      ...res,
+      authenticated: !res.authExpired,
+    };
+  };
+
+  if (candidateToken) {
+    const directResult = await tryPay(candidateToken);
+    if (directResult.ok) {
+      const durationMs = Date.now() - startedAt;
+      return {
+        ok: true,
+        authenticated: true,
+        reservationNumber: pnrDigits,
+        durationMs,
+        message: `Marked #${pnrDigits || candidateToken} as PAID in ${(durationMs / 1000).toFixed(2)}s.`,
+      };
+    }
+    if (!directResult.authenticated) {
+      return {
+        ok: false,
+        authenticated: false,
+        reservationNumber: pnrDigits,
+        durationMs: Date.now() - startedAt,
+        message: directResult.error || "BookMeBus session expired.",
+      };
+    }
+    if (!directResult.notFound || !pnrDigits) {
+      return {
+        ok: false,
+        authenticated: true,
+        reservationNumber: pnrDigits,
+        durationMs: Date.now() - startedAt,
+        message: directResult.error || "Failed to mark reservation as PAID.",
+      };
+    }
+  }
+
+  if (!pnrDigits) {
+    return {
+      ok: false,
+      authenticated: true,
+      reservationNumber: "",
+      durationMs: Date.now() - startedAt,
+      message: "Missing reservation number for payment confirmation.",
+    };
+  }
+
+  let lookup = await findReservationObfuscatedIdByPnrHttp(session, pnrDigits);
+  if (!lookup.ok && lookup.authExpired) {
+    clearCachedSession(scopeKey);
+    const refreshed = await refreshSessionOrRelogin(session, params.deviceId);
+    if (!refreshed.ok) {
+      return {
+        ok: false,
+        authenticated: false,
+        reservationNumber: pnrDigits,
+        durationMs: Date.now() - startedAt,
+        message: refreshed.message,
+      };
+    }
+    session = refreshed.session;
+    lookup = await findReservationObfuscatedIdByPnrHttp(session, pnrDigits);
+  }
+
+  if (!lookup.ok || !lookup.obfuscatedId) {
+    return {
+      ok: false,
+      authenticated: !lookup.authExpired,
+      reservationNumber: pnrDigits,
+      durationMs: Date.now() - startedAt,
+      message: lookup.error || `Reservation #${pnrDigits} was not found on BookMeBus.`,
+    };
+  }
+
+  const fallbackResult = await tryPay(lookup.obfuscatedId);
+  const durationMs = Date.now() - startedAt;
+  if (!fallbackResult.ok) {
+    return {
+      ok: false,
+      authenticated: fallbackResult.authenticated,
+      reservationNumber: pnrDigits,
+      durationMs,
+      message: fallbackResult.error || `Failed to mark #${pnrDigits} as PAID.`,
+    };
+  }
+
+  return {
+    ok: true,
+    authenticated: true,
+    reservationNumber: pnrDigits,
+    durationMs,
+    message: `Marked #${pnrDigits} as PAID in ${(durationMs / 1000).toFixed(2)}s.`,
+  };
+}
+
 async function findReservationObfuscatedIdByPnrHttp(
   session: BookMeBusSessionData,
   pnrDigits: string
@@ -2184,6 +2465,7 @@ export async function fetchBookMeBusPrintData(
   deviceId?: string | null
 ): Promise<{
   ok: boolean;
+  requiresPayment?: boolean;
   data?: BookMeBusPrintData;
   message?: string;
 }> {
@@ -2246,7 +2528,7 @@ export async function fetchBookMeBusPrintData(
         `${BOOKMEBUS_BASE_URL}/en/admin/reservation_printings/${encodeURIComponent(
           obfuscatedId
         )}?cur_code=usd`,
-        { headers, signal: AbortSignal.timeout(12000) }
+        { headers, redirect: "manual", signal: AbortSignal.timeout(12000) }
       ),
       fetch(
         `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${encodeURIComponent(
@@ -2255,6 +2537,21 @@ export async function fetchBookMeBusPrintData(
         { headers, signal: AbortSignal.timeout(12000) }
       ),
     ]);
+
+    if (printRes.status >= 300 && printRes.status < 400) {
+      const loc = printRes.headers.get("location") ?? "";
+      if (loc.includes("/sessions/new")) {
+        return {
+          ok: false,
+          message: "BookMeBus session expired. Please sign in again.",
+        };
+      }
+      return {
+        ok: false,
+        requiresPayment: true,
+        message: "This ticket is still ON_HOLD. Please click Pay first before printing the receipt.",
+      };
+    }
 
     if (!printRes.ok) {
       return {

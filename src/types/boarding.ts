@@ -67,7 +67,7 @@ export interface BoardingGridResponse {
   fetchedAt: string;
 }
 
-export type SeatCheckInStatus = "present" | "en_route" | "no_show";
+export type SeatCheckInStatus = "present" | "en_route" | "went_early" | "no_show";
 
 export interface BoardingSheetAnnotations {
   sheetKey: string;
