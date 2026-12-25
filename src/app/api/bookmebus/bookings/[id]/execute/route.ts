@@ -1,3 +1,4 @@
+import { metric } from "@vercel/functions";
 import { NextRequest } from "next/server";
 import { executeBookMeBusBooking } from "@/lib/bookmebus-bot";
 import {
@@ -7,9 +8,10 @@ import {
 import { getDeviceIdFromRequest } from "@/lib/device-session";
 import type { ExecutionOptions } from "@/types/booking";
 
-type RouteContext = { params: Promise<{ id: string }> };
-
-export async function POST(request: NextRequest, context: RouteContext) {
+export async function POST(
+  request: NextRequest,
+  context: RouteContext<"/api/bookmebus/bookings/[id]/execute">
+) {
   const { id } = await context.params;
   const deviceId = getDeviceIdFromRequest(request);
   const booking = await getBookMeBusBookingById(id);
@@ -29,15 +31,26 @@ export async function POST(request: NextRequest, context: RouteContext) {
     options = {};
   }
 
-  const result = await executeBookMeBusBooking(booking, options, deviceId);
-  const updated = await saveBookMeBusBookingUpdate(booking, {
-    status: result.status,
-    statusMessage: result.message,
-    matchedScheduleText: result.matchedScheduleText ?? booking.matchedScheduleText,
-    reservationNumber: result.reservationNumber ?? booking.reservationNumber,
-    reservationUrl: result.reservationUrl ?? booking.reservationUrl,
-    durationMs: result.durationMs,
-  });
-
-  return Response.json({ booking: updated, result });
+  const taskType = booking.taskType ?? "hold";
+  const startedAt = performance.now();
+  try {
+    const result = await executeBookMeBusBooking(booking, options, deviceId);
+    const updated = await saveBookMeBusBookingUpdate(booking, {
+      status: result.status,
+      statusMessage: result.message,
+      matchedScheduleText: result.matchedScheduleText ?? booking.matchedScheduleText,
+      reservationNumber: result.reservationNumber ?? booking.reservationNumber,
+      reservationUrl: result.reservationUrl ?? booking.reservationUrl,
+      durationMs: result.durationMs,
+    });
+    metric("bookmebus.booking_executed", 1, { outcome: result.status, task_type: taskType });
+    return Response.json({ booking: updated, result });
+  } catch (error) {
+    metric("bookmebus.booking_executed", 1, { outcome: "error", task_type: taskType });
+    throw error;
+  } finally {
+    metric("bookmebus.booking_execute_duration_ms", performance.now() - startedAt, {
+      task_type: taskType,
+    });
+  }
 }

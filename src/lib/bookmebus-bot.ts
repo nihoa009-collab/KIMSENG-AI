@@ -633,7 +633,170 @@ interface BmbSeatLayoutStopTime {
 interface BmbSeatLayoutResponse {
   attributes?: {
     stop_times?: BmbSeatLayoutStopTime[];
+    layouts?: Record<string, Record<string, Array<Array<BmbBoardingRawCell | null>>>>;
   };
+}
+
+function normalizeComparablePhone(raw: string): string {
+  return raw.trim().replace(/[^\d+]/g, "");
+}
+
+function phonesMatch(a: string, b: string): boolean {
+  const normA = normalizeComparablePhone(a);
+  const normB = normalizeComparablePhone(b);
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  return normA.replace(/\D+/g, "") === normB.replace(/\D+/g, "");
+}
+
+function extractRichSeatsByLabel(
+  stopLayouts?: Record<string, Array<Array<BmbBoardingRawCell | null>>>
+): Map<string, BmbBoardingRawCell> {
+  const map = new Map<string, BmbBoardingRawCell>();
+  if (!stopLayouts) return map;
+  for (const rows of Object.values(stopLayouts)) {
+    for (const row of rows) {
+      for (const cell of row) {
+        if (cell && cell.label) {
+          map.set(cell.label.trim(), cell);
+        }
+      }
+    }
+  }
+  return map;
+}
+
+function getOriginRichSeatMap(
+  fromStopId: number,
+  topLayouts?: Record<string, Record<string, Array<Array<BmbBoardingRawCell | null>>>>
+): Map<string, BmbBoardingRawCell> {
+  if (!topLayouts) return new Map();
+  const keys = Object.keys(topLayouts);
+  if (keys.length === 0) return new Map();
+  const stopLayouts = topLayouts[String(fromStopId)] ?? topLayouts[keys[0]];
+  return extractRichSeatsByLabel(stopLayouts);
+}
+
+function formatOccupiedSeatHolder(cell?: BmbBoardingRawCell | null): string {
+  if (!cell) return "";
+  const resDigits = String(cell.reservation_number ?? "").trim().replace(/^R-/i, "");
+  const resLabel = resDigits ? `R-${resDigits}` : "";
+  const desc = String(cell.reservation_description ?? "").trim();
+  const agency = String(cell.reservation_agency_name ?? "").trim();
+  const details = [resLabel, desc || agency].filter(Boolean).join(" • ");
+  return details ? ` (${details})` : "";
+}
+
+function findMatchingHeldReservationOnSeats(params: {
+  item: BookMeBusQueueItem;
+  fromStopId: number;
+  topLayouts?: Record<string, Record<string, Array<Array<BmbBoardingRawCell | null>>>>;
+}): { obfuscatedId: string; reservationNumber: string; existingPhone: string } | null {
+  const { item, fromStopId, topLayouts } = params;
+  if (item.seats.length === 0) return null;
+  const richMap = getOriginRichSeatMap(fromStopId, topLayouts);
+  if (richMap.size === 0) return null;
+
+  const matchedCells: BmbBoardingRawCell[] = [];
+  for (const rawSeat of item.seats) {
+    const cell = richMap.get(rawSeat.trim());
+    if (!cell || Number(cell.status ?? 0) === 0) {
+      return null;
+    }
+    matchedCells.push(cell);
+  }
+
+  const getReservationKey = (cell: BmbBoardingRawCell): string => {
+    const token = String(cell.reservation_token ?? "").trim();
+    if (token) return `tok:${token}`;
+    const num = String(cell.reservation_number ?? "").trim().replace(/^R-/i, "");
+    if (num) return `num:${num}`;
+    return "";
+  };
+
+  const firstKey = getReservationKey(matchedCells[0]);
+  if (!firstKey) return null;
+  if (!matchedCells.every((cell) => getReservationKey(cell) === firstKey)) {
+    return null;
+  }
+
+  const primary = matchedCells[0];
+  const cellDesc = String(primary.reservation_description ?? "").trim();
+  const cellDescLower = cellDesc.toLowerCase();
+  const itemTicketId = item.ticketId.trim().toLowerCase();
+  const itemDesc = item.description.trim().toLowerCase();
+  const itemAgency = item.agencyName.trim().toLowerCase();
+  const cellAgency = String(primary.reservation_agency_name ?? "").trim().toLowerCase();
+  const cellStatus = String(primary.reservation_status ?? "").trim().toLowerCase();
+  const cellPhoneDigits = String(primary.contact_phone ?? "").replace(/\D+/g, "");
+  const fallbackDigits = BOOKMEBUS_FALLBACK_CAMBODIA_PHONE.slice(1);
+
+  const matchesTicketId = itemTicketId.length >= 4 && cellDescLower.includes(itemTicketId);
+  const matchesExactDesc = itemDesc.length > 0 && cellDescLower === itemDesc;
+  const matchesFallbackAgencyHold =
+    itemAgency.length > 0 &&
+    cellAgency === itemAgency &&
+    (cellStatus.includes("hold") || Number(primary.status ?? 0) === 2) &&
+    cellPhoneDigits.endsWith(fallbackDigits);
+
+  if (!matchesTicketId && !matchesExactDesc && !matchesFallbackAgencyHold) {
+    return null;
+  }
+
+  const obfuscatedId = String(primary.reservation_token ?? "").trim();
+  const reservationNumber = String(primary.reservation_number ?? "").trim().replace(/^R-/i, "");
+  const existingPhone = String(primary.contact_phone ?? "").trim();
+  return { obfuscatedId, reservationNumber, existingPhone };
+}
+
+function extractHeldReservationFromLayout(params: {
+  seats: string[];
+  fromStopId: number;
+  topLayouts?: Record<string, Record<string, Array<Array<BmbBoardingRawCell | null>>>>;
+}): { obfuscatedId: string; reservationNumber: string } | null {
+  const { seats, fromStopId, topLayouts } = params;
+  if (seats.length === 0) return null;
+  const richMap = getOriginRichSeatMap(fromStopId, topLayouts);
+  if (richMap.size === 0) return null;
+
+  for (const rawSeat of seats) {
+    const cell = richMap.get(rawSeat.trim());
+    if (!cell || Number(cell.status ?? 0) === 0) continue;
+    const obfuscatedId = String(cell.reservation_token ?? "").trim();
+    const reservationNumber = String(cell.reservation_number ?? "").trim().replace(/^R-/i, "");
+    if (obfuscatedId || reservationNumber) {
+      return { obfuscatedId, reservationNumber };
+    }
+  }
+  return null;
+}
+
+async function fetchTripSeatLayoutHttp(
+  session: BookMeBusSessionData,
+  params: { tripId: number; fromStopId: number; toStopId: number; isoDate: string }
+): Promise<
+  | { ok: true; data: BmbSeatLayoutResponse }
+  | { ok: false; authExpired?: boolean; error: string }
+> {
+  const layoutUrl = `${BOOKMEBUS_BASE_URL}/admin/seat_layouts.json?trip_id=${params.tripId}&from_stop_id=${params.fromStopId}&to_stop_id=${params.toStopId}&on_date=${params.isoDate}&show_all_stops=true`;
+  const res = await fetch(layoutUrl, {
+    headers: {
+      Cookie: cookieHeader(session.cookies),
+      Accept: "application/json, text/javascript, */*; q=0.01",
+      "X-Requested-With": "XMLHttpRequest",
+    },
+    redirect: "manual",
+    signal: AbortSignal.timeout(12000),
+  });
+
+  if (isAuthRedirectOrDenied(res)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired." };
+  }
+  if (!res.ok) {
+    return { ok: false, error: `Failed to fetch seat layout (HTTP ${res.status}).` };
+  }
+  const data = (await res.json()) as BmbSeatLayoutResponse;
+  return { ok: true, data };
 }
 
 function secondsTo12hTime(seconds: number): string {
@@ -783,6 +946,10 @@ async function editReservationPhoneHttp(
     return { ok: false, authExpired: true, error: "BookMeBus session expired." };
   }
 
+  if (editRes.status >= 300 && editRes.status < 400) {
+    return { ok: false, error: "BookMeBus locked editing for this reservation." };
+  }
+
   if (!editRes.ok) {
     return { ok: false, error: `Failed to load edit page (HTTP ${editRes.status}).` };
   }
@@ -794,20 +961,20 @@ async function editReservationPhoneHttp(
   }
   const formHtml = formMatch[0];
 
-  const getInputVal = (name: string): string => {
+  const getInputValFrom = (source: string, name: string): string => {
     const r1 = new RegExp(`name="${name}"[^>]*value="([^"]*)"`, "i");
     const r2 = new RegExp(`value="([^"]*)"[^>]*name="${name}"`, "i");
-    const m = formHtml.match(r1) || formHtml.match(r2);
+    const m = source.match(r1) || source.match(r2);
     return m?.[1] ? decodeHtmlEntities(m[1]) : "";
   };
 
-  const getTextareaVal = (name: string): string => {
+  const getTextareaValFrom = (source: string, name: string): string => {
     const r = new RegExp(`<textarea[^>]*name="${name}"[^>]*>([\\s\\S]*?)<\\/textarea>`, "i");
-    const m = formHtml.match(r);
+    const m = source.match(r);
     return m?.[1] ? decodeHtmlEntities(m[1]) : "";
   };
 
-  const existingPhone = getInputVal("contact_phone").trim();
+  const existingPhone = getInputValFrom(formHtml, "contact_phone").trim();
   if (options.dryRun) {
     return { ok: true, existingPhone };
   }
@@ -825,26 +992,28 @@ async function editReservationPhoneHttp(
     : `${BOOKMEBUS_BASE_URL}${actionPath}`;
 
   const payload = new URLSearchParams({
-    utf8: getInputVal("utf8") || "✓",
-    _method: getInputVal("_method") || "put",
-    authenticity_token: getInputVal("authenticity_token") || extractCsrfFromHtml(html),
+    utf8: getInputValFrom(formHtml, "utf8") || "✓",
+    _method: getInputValFrom(formHtml, "_method") || "put",
+    authenticity_token:
+      getInputValFrom(formHtml, "authenticity_token") || extractCsrfFromHtml(html),
     contact_phone: newPhone,
-    secondary_contact_phone: getInputVal("secondary_contact_phone"),
-    contact_email: getInputVal("contact_email"),
-    description: getTextareaVal("description"),
-    pickup_address: getInputVal("pickup_address"),
-    pickup_note: getTextareaVal("pickup_note"),
-    departure_time: getInputVal("departure_time"),
+    secondary_contact_phone: getInputValFrom(formHtml, "secondary_contact_phone"),
+    contact_email: getInputValFrom(formHtml, "contact_email"),
+    description: getTextareaValFrom(formHtml, "description"),
+    pickup_address: getInputValFrom(formHtml, "pickup_address"),
+    pickup_note: getTextareaValFrom(formHtml, "pickup_note"),
+    departure_time: getInputValFrom(formHtml, "departure_time"),
   });
   if (isPickupChecked) {
     payload.set("is_request_pickup", "true");
   }
 
+  const activeCookies = mergeCookies(session.cookies, editRes);
   const updateRes = await fetch(postUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
-      Cookie: cookieHeader(mergeCookies(session.cookies, editRes)),
+      Cookie: cookieHeader(activeCookies),
       Referer: editUrl,
     },
     body: payload.toString(),
@@ -860,7 +1029,97 @@ async function editReservationPhoneHttp(
     return { ok: false, error: `Update phone failed (HTTP ${updateRes.status}).` };
   }
 
+  if (updateRes.status === 200) {
+    const responseHtml = await updateRes.text().catch(() => "");
+    const returnedForm = responseHtml.match(/<form[^>]*name="save-edit-reservation"[\s\S]*?<\/form>/i)?.[0];
+    if (returnedForm) {
+      const returnedPhone = getInputValFrom(returnedForm, "contact_phone").trim();
+      if (!phonesMatch(returnedPhone, newPhone)) {
+        const alertMatch = responseHtml.match(
+          /<div[^>]*class="[^"]*alert-(?:danger|error|warning)[^"]*"[^>]*>([\s\S]*?)<\/div>/i
+        );
+        const alertText = alertMatch?.[1] ? stripHtml(alertMatch[1]).slice(0, 180) : "";
+        return {
+          ok: false,
+          existingPhone,
+          error:
+            alertText ||
+            `BookMeBus rejected phone update (phone remained "${returnedPhone || existingPhone || "empty"}").`,
+        };
+      }
+      return { ok: true, existingPhone };
+    }
+  }
+
+  // Verify persistence directly via GET /edit so we never report success if BookMeBus silently ignored the phone change
+  const verifyRes = await fetch(editUrl, {
+    headers: { Cookie: cookieHeader(mergeCookies(activeCookies, updateRes)) },
+    redirect: "manual",
+    signal: AbortSignal.timeout(10000),
+  });
+
+  if (isAuthRedirectOrDenied(verifyRes)) {
+    return { ok: false, authExpired: true, error: "BookMeBus session expired while verifying saved phone." };
+  }
+
+  if (verifyRes.ok) {
+    const verifyHtml = await verifyRes.text().catch(() => "");
+    const verifyForm = verifyHtml.match(/<form[^>]*name="save-edit-reservation"[\s\S]*?<\/form>/i)?.[0];
+    if (verifyForm) {
+      const savedPhone = getInputValFrom(verifyForm, "contact_phone").trim();
+      if (!phonesMatch(savedPhone, newPhone)) {
+        return {
+          ok: false,
+          existingPhone,
+          error: `BookMeBus did not save the updated phone number (still ${savedPhone || "empty"}).`,
+        };
+      }
+    }
+  }
+
   return { ok: true, existingPhone };
+}
+
+async function updatePhoneWithRetryAndVerify(params: {
+  session: BookMeBusSessionData;
+  scopeKey: string;
+  deviceId?: string | null;
+  obfuscatedId: string;
+  targetPhone: string;
+  dryRun?: boolean;
+}): Promise<{
+  ok: boolean;
+  session: BookMeBusSessionData;
+  existingPhone?: string;
+  error?: string;
+}> {
+  let activeSession = params.session;
+  let editResult = await editReservationPhoneHttp(
+    activeSession,
+    params.obfuscatedId,
+    params.targetPhone,
+    { dryRun: params.dryRun }
+  );
+  if (!editResult.ok && editResult.authExpired) {
+    clearCachedSession(params.scopeKey);
+    const refreshed = await refreshSessionOrRelogin(activeSession, params.deviceId);
+    if (!refreshed.ok) {
+      return { ok: false, session: activeSession, error: refreshed.message };
+    }
+    activeSession = refreshed.session;
+    editResult = await editReservationPhoneHttp(
+      activeSession,
+      params.obfuscatedId,
+      params.targetPhone,
+      { dryRun: params.dryRun }
+    );
+  }
+  return {
+    ok: editResult.ok,
+    session: activeSession,
+    existingPhone: editResult.existingPhone,
+    error: editResult.error,
+  };
 }
 
 async function editReservationDescriptionHttp(
@@ -1623,18 +1882,14 @@ async function executeBookMeBusViaHttp(
   const vehicleName = attrs.vehicle_type?.name || "Vehicle";
   const matchedScheduleText = `${matchedTimeStr} | ${vehicleName} (#${tripId})`;
 
-  const layoutUrl = `${BOOKMEBUS_BASE_URL}/admin/seat_layouts.json?trip_id=${tripId}&from_stop_id=${fromStopId}&to_stop_id=${toStopId}&on_date=${item.isoDate}&show_all_stops=true`;
-  let layoutRes = await fetch(layoutUrl, {
-    headers: {
-      Cookie: cookieHeader(session.cookies),
-      Accept: "application/json, text/javascript, */*; q=0.01",
-      "X-Requested-With": "XMLHttpRequest",
-    },
-    redirect: "manual",
-    signal: AbortSignal.timeout(12000),
+  let layoutFetch = await fetchTripSeatLayoutHttp(session, {
+    tripId,
+    fromStopId,
+    toStopId,
+    isoDate: item.isoDate,
   });
 
-  if (isAuthRedirectOrDenied(layoutRes)) {
+  if (!layoutFetch.ok && layoutFetch.authExpired) {
     clearCachedSession(scopeKey);
     const refreshed = await refreshSessionOrRelogin(session, deviceId);
     if (!refreshed.ok) {
@@ -1646,28 +1901,142 @@ async function executeBookMeBusViaHttp(
       };
     }
     session = refreshed.session;
-    layoutRes = await fetch(layoutUrl, {
-      headers: {
-        Cookie: cookieHeader(session.cookies),
-        Accept: "application/json, text/javascript, */*; q=0.01",
-        "X-Requested-With": "XMLHttpRequest",
-      },
-      redirect: "manual",
-      signal: AbortSignal.timeout(12000),
+    layoutFetch = await fetchTripSeatLayoutHttp(session, {
+      tripId,
+      fromStopId,
+      toStopId,
+      isoDate: item.isoDate,
     });
   }
 
-  if (!layoutRes.ok) {
+  if (!layoutFetch.ok) {
     return {
       status: "failed",
       durationMs: Date.now() - startedAt,
       matchedScheduleText,
-      message: `Failed to fetch seat layout (HTTP ${layoutRes.status}).`,
+      message: layoutFetch.error,
     };
   }
 
-  const layoutJson = (await layoutRes.json()) as BmbSeatLayoutResponse;
+  const layoutJson = layoutFetch.data;
   const layoutStops = layoutJson.attributes?.stop_times ?? [];
+  const topLayouts = layoutJson.attributes?.layouts;
+
+  const phoneInfo = classifyPhone(item.phoneRaw);
+  const targetPhone = item.isForeignPhone
+    ? item.normalizedPhone
+    : item.normalizedPhone || phoneInfo.cambodiaE164;
+
+  const handleExistingHeldReservation = async (matched: {
+    obfuscatedId: string;
+    reservationNumber: string;
+    existingPhone: string;
+  }): Promise<BookMeBusExecutionResult> => {
+    let existingObfuscatedId = matched.obfuscatedId;
+    const resDigits = matched.reservationNumber.replace(/^R-/i, "").trim();
+    const formattedResNo = resDigits ? `R-${resDigits}` : "";
+
+    if (!existingObfuscatedId && resDigits) {
+      let lookup = await findReservationObfuscatedIdByPnrHttp(session, resDigits);
+      if (!lookup.ok && lookup.authExpired) {
+        clearCachedSession(scopeKey);
+        const refreshed = await refreshSessionOrRelogin(session, deviceId);
+        if (refreshed.ok) {
+          session = refreshed.session;
+          lookup = await findReservationObfuscatedIdByPnrHttp(session, resDigits);
+        }
+      }
+      if (lookup.ok && lookup.obfuscatedId) {
+        existingObfuscatedId = lookup.obfuscatedId;
+      }
+    }
+
+    const existingUrl = existingObfuscatedId
+      ? `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${existingObfuscatedId}?cur_code=usd`
+      : undefined;
+
+    if (dryRun) {
+      const durationMs = Date.now() - startedAt;
+      const alreadyMatches = phonesMatch(matched.existingPhone, targetPhone);
+      return {
+        status: "dry_run_ok",
+        durationMs,
+        matchedScheduleText,
+        reservationNumber: formattedResNo || undefined,
+        reservationUrl: existingUrl,
+        message: alreadyMatches
+          ? `Dry run OK in ${(durationMs / 1000).toFixed(2)}s: found existing hold ${
+              formattedResNo || item.description
+            } already using phone ${targetPhone}.`
+          : `Dry run OK in ${(durationMs / 1000).toFixed(2)}s: found existing hold ${
+              formattedResNo || item.description
+            } (current phone: ${matched.existingPhone || "empty"}) → will update to ${targetPhone}.`,
+      };
+    }
+
+    if (targetPhone && !phonesMatch(matched.existingPhone, targetPhone)) {
+      if (!existingObfuscatedId) {
+        return {
+          status: "failed",
+          durationMs: Date.now() - startedAt,
+          matchedScheduleText,
+          reservationNumber: formattedResNo || undefined,
+          reservationUrl: existingUrl,
+          message: `Found existing hold ${
+            formattedResNo || item.description
+          } on seat(s) [${item.seats.join(", ")}], but could not locate reservation ID to update phone to ${targetPhone}.`,
+        };
+      }
+
+      const editRes = await updatePhoneWithRetryAndVerify({
+        session,
+        scopeKey,
+        deviceId,
+        obfuscatedId: existingObfuscatedId,
+        targetPhone,
+      });
+      session = editRes.session;
+
+      if (!editRes.ok) {
+        return {
+          status: "failed",
+          durationMs: Date.now() - startedAt,
+          matchedScheduleText,
+          reservationNumber: formattedResNo || undefined,
+          reservationUrl: existingUrl,
+          message: `Found existing hold ${
+            formattedResNo || existingObfuscatedId
+          }, but phone update failed: ${editRes.error}`,
+        };
+      }
+
+      const durationMs = Date.now() - startedAt;
+      return {
+        status: "booked",
+        durationMs,
+        matchedScheduleText,
+        reservationNumber: formattedResNo || undefined,
+        reservationUrl: existingUrl,
+        message: `Found existing hold ${formattedResNo || ""} (${
+          item.description
+        }) & updated phone from ${matched.existingPhone || "placeholder"} to ${targetPhone} in ${(
+          durationMs / 1000
+        ).toFixed(2)}s.`,
+      };
+    }
+
+    const durationMs = Date.now() - startedAt;
+    return {
+      status: "booked",
+      durationMs,
+      matchedScheduleText,
+      reservationNumber: formattedResNo || undefined,
+      reservationUrl: existingUrl,
+      message: `Reservation ${formattedResNo || ""} (${
+        item.description
+      }) is already held with phone ${targetPhone}.`,
+    };
+  };
 
   const reservedSeats: Record<string, BmbSeatCell[]> = {};
   const legsWithSeats = layoutStops.filter(
@@ -1678,6 +2047,7 @@ async function executeBookMeBusViaHttp(
     const stopIdKey = String(st.stop?.id ?? "");
     if (!stopIdKey) continue;
     const stopSeatsMap = new Map<string, BmbSeatCell>();
+    const richSeatsMap = extractRichSeatsByLabel(topLayouts?.[stopIdKey]);
 
     for (const [layerName, rows] of Object.entries(st.layouts ?? {})) {
       for (const row of rows) {
@@ -1701,14 +2071,32 @@ async function executeBookMeBusViaHttp(
           message: `Seat ${seatLabel} does not exist on ${matchedScheduleText}.`,
         };
       }
-      if (seatObj.status !== 0) {
+
+      const richCell = richSeatsMap.get(seatLabel);
+      const isOccupied =
+        seatObj.status !== 0 || (richCell ? Number(richCell.status ?? 0) !== 0 : false);
+
+      if (isOccupied) {
+        const matchedExisting = findMatchingHeldReservationOnSeats({
+          item,
+          fromStopId,
+          topLayouts,
+        });
+        if (matchedExisting) {
+          return handleExistingHeldReservation(matchedExisting);
+        }
+
+        const effectiveStatus = richCell?.status ?? seatObj.status;
         return {
           status: "conflict",
           durationMs: Date.now() - startedAt,
           matchedScheduleText,
-          message: `Seat ${seatLabel} is already booked/held on ${st.stop?.name || "route"} (status ${seatObj.status}).`,
+          message: `Seat ${seatLabel} is already booked/held on ${
+            st.stop?.name || "route"
+          }${formatOccupiedSeatHolder(richCell)} (status ${effectiveStatus}).`,
         };
       }
+
       pickedForStop.push({
         ...seatObj,
         gender: seatObj.gender || "male",
@@ -1744,7 +2132,6 @@ async function executeBookMeBusViaHttp(
     };
   }
 
-  const phoneInfo = classifyPhone(item.phoneRaw);
   const initialPhoneE164 = item.isForeignPhone
     ? BOOKMEBUS_FALLBACK_CAMBODIA_E164
     : phoneInfo.cambodiaE164;
@@ -1845,15 +2232,36 @@ async function executeBookMeBusViaHttp(
   }
 
   if (!createRes.ok || createJson.error) {
+    const errText =
+      typeof createJson.error === "string"
+        ? createJson.error
+        : JSON.stringify(createJson.error || createJson.message || `HTTP ${createRes.status}`);
+
+    // Race-condition fallback: if BookMeBus says seat is already chosen, re-check if it belongs to this same ticket
+    if (/already\s+chosen/i.test(errText)) {
+      const recheckLayout = await fetchTripSeatLayoutHttp(session, {
+        tripId,
+        fromStopId,
+        toStopId,
+        isoDate: item.isoDate,
+      });
+      if (recheckLayout.ok) {
+        const matchedExisting = findMatchingHeldReservationOnSeats({
+          item,
+          fromStopId,
+          topLayouts: recheckLayout.data.attributes?.layouts,
+        });
+        if (matchedExisting) {
+          return handleExistingHeldReservation(matchedExisting);
+        }
+      }
+    }
+
     return {
       status: "failed",
       durationMs: Date.now() - startedAt,
       matchedScheduleText,
-      message: `BookMeBus Hold rejected: ${
-        typeof createJson.error === "string"
-          ? createJson.error
-          : JSON.stringify(createJson.error || createJson.message || `HTTP ${createRes.status}`)
-      }`,
+      message: `BookMeBus Hold rejected: ${errText}`,
     };
   }
 
@@ -1862,6 +2270,28 @@ async function executeBookMeBusViaHttp(
   let reservationNumber = createdRes?.number || createdRes?.code || "";
   if (reservationNumber && !reservationNumber.startsWith("R-")) {
     reservationNumber = `R-${reservationNumber}`;
+  }
+
+  if (!obfuscatedId || !reservationNumber) {
+    const postHoldLayout = await fetchTripSeatLayoutHttp(session, {
+      tripId,
+      fromStopId,
+      toStopId,
+      isoDate: item.isoDate,
+    });
+    if (postHoldLayout.ok) {
+      const found = extractHeldReservationFromLayout({
+        seats: item.seats,
+        fromStopId,
+        topLayouts: postHoldLayout.data.attributes?.layouts,
+      });
+      if (found) {
+        obfuscatedId = obfuscatedId || found.obfuscatedId;
+        if (!reservationNumber && found.reservationNumber) {
+          reservationNumber = `R-${found.reservationNumber}`;
+        }
+      }
+    }
   }
 
   if (!obfuscatedId) {
@@ -1894,11 +2324,15 @@ async function executeBookMeBusViaHttp(
       };
     }
 
-    const editResult = await editReservationPhoneHttp(
+    const editResult = await updatePhoneWithRetryAndVerify({
       session,
+      scopeKey,
+      deviceId,
       obfuscatedId,
-      item.normalizedPhone
-    );
+      targetPhone: item.normalizedPhone,
+    });
+    session = editResult.session;
+
     if (!editResult.ok) {
       return {
         status: "failed",
@@ -1917,7 +2351,7 @@ async function executeBookMeBusViaHttp(
       matchedScheduleText,
       reservationNumber,
       reservationUrl,
-      message: `Held ${reservationNumber || ""} & updated foreign phone to ${
+      message: `Held ${reservationNumber ? `${reservationNumber} ` : ""}& updated foreign phone to ${
         item.normalizedPhone
       } in ${(durationMs / 1000).toFixed(2)}s (${item.agencyName}).`,
     };
@@ -2113,19 +2547,65 @@ async function executeBookMeBusVisualPlaywright(
         })
       : {};
     const created = holdJson.data?.attributes?.reservations?.[0];
-    const obfuscatedId = created?.id ? String(created.id) : "";
-    const reservationNumber = created?.number ? `R-${created.number}` : "";
+    let obfuscatedId = created?.id ? String(created.id) : "";
+    let reservationNumber = created?.number ? `R-${created.number}` : "";
 
-    if (item.isForeignPhone && obfuscatedId) {
+    if (item.isForeignPhone) {
+      if (!obfuscatedId) {
+        const listCheck = await fetchLiveBookMeBusTransactions(deviceId);
+        const match = listCheck.transactions.find(
+          (t) =>
+            (reservationNumber && t.reservationNo === reservationNumber) ||
+            t.contact.includes(BOOKMEBUS_FALLBACK_CAMBODIA_PHONE.slice(1))
+        );
+        if (match) {
+          obfuscatedId = match.obfuscatedId;
+          reservationNumber = reservationNumber || match.reservationNo;
+        }
+      }
+
+      if (!obfuscatedId) {
+        return {
+          status: "failed",
+          durationMs: Date.now() - startedAt,
+          reservationNumber,
+          message: `Held ${reservationNumber || "reservation"} with ${BOOKMEBUS_FALLBACK_CAMBODIA_PHONE}, but could not locate reservation ID to edit foreign phone ${item.normalizedPhone}.`,
+        };
+      }
+
       await page.goto(
         `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}/edit?cur_code=usd`,
         { waitUntil: "domcontentloaded", timeout: 15000 }
       );
-      await page.locator('form[name="save-edit-reservation"] input[name="contact_phone"]').fill(
-        item.normalizedPhone
+      const phoneInput = page.locator(
+        'form[name="save-edit-reservation"] input[name="contact_phone"]'
       );
-      await page.locator('form[name="save-edit-reservation"] button.btn.btn-primary').click();
-      await page.waitForTimeout(800);
+      await phoneInput.waitFor({ state: "visible", timeout: 10000 });
+      await phoneInput.fill(item.normalizedPhone);
+      await Promise.all([
+        page
+          .waitForURL((u) => !u.pathname.includes("/edit"), { timeout: 15000 })
+          .catch(() => null),
+        page
+          .locator('form[name="save-edit-reservation"] button.btn.btn-primary')
+          .click(),
+      ]);
+      await page.goto(
+        `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}/edit?cur_code=usd`,
+        { waitUntil: "domcontentloaded", timeout: 15000 }
+      );
+      const verifiedPhone = (await phoneInput.inputValue().catch(() => "")).trim();
+      if (!phonesMatch(verifiedPhone, item.normalizedPhone)) {
+        return {
+          status: "failed",
+          durationMs: Date.now() - startedAt,
+          reservationNumber,
+          reservationUrl: `${BOOKMEBUS_BASE_URL}/en/admin/reservations/${obfuscatedId}?cur_code=usd`,
+          message: `Held ${reservationNumber || obfuscatedId}, but phone update did not persist (still ${
+            verifiedPhone || "empty"
+          }).`,
+        };
+      }
     }
 
     const durationMs = Date.now() - startedAt;
@@ -3350,4 +3830,36 @@ export async function fetchBookMeBusBoardingGrid(params: {
       error instanceof Error ? error.message : "Failed to load BookMeBus boarding sheet."
     );
   }
+}
+
+
+/**
+ * Read-only HTTP context for other modules (Agency Report) that need authenticated
+ * BookMeBus admin requests. Does not change any existing behavior.
+ */
+export async function getBookMeBusHttpContext(deviceId?: string | null): Promise<
+  | {
+      ok: true;
+      baseUrl: string;
+      getCookie: () => string;
+      refresh: () => Promise<boolean>;
+    }
+  | { ok: false; message: string }
+> {
+  const auth = await ensureSession(deviceId);
+  if (!auth.ok) return { ok: false, message: auth.message };
+  let session = auth.session;
+  const scopeKey = resolveDeviceScope(deviceId) ?? ENV_SCOPE_KEY;
+  return {
+    ok: true,
+    baseUrl: BOOKMEBUS_BASE_URL,
+    getCookie: () => cookieHeader(session.cookies),
+    refresh: async () => {
+      clearCachedSession(scopeKey);
+      const refreshed = await refreshSessionOrRelogin(session, deviceId);
+      if (!refreshed.ok) return false;
+      session = refreshed.session;
+      return true;
+    },
+  };
 }

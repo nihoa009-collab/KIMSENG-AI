@@ -1052,18 +1052,18 @@ function SeatDetailModal({
                         type="button"
                         onClick={() => onOpenPayConfirm(seat, null)}
                         title="Mark ON_HOLD reservation as PAID on BookMeBus"
-                        className="hidden items-center gap-1 rounded-md border border-amber-400 bg-amber-500 px-2 py-0.5 text-[12px] font-bold text-white hover:bg-amber-600 lg:inline-flex"
+                        className="hidden h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-md border border-amber-500 bg-amber-500 px-2.5 text-[12px] font-bold leading-none text-white hover:bg-amber-600 lg:inline-flex"
                       >
                         💳 Pay
                       </button>
                     )}
-                    {(seat.reservationNumber || seat.reservationUrl) && (
+                    {seat.status === "paid" && (seat.reservationNumber || seat.reservationUrl) && (
                       <button
                         type="button"
                         disabled={printingSeatLabel === seat.label}
                         onClick={() => onPrintButtonClick(seat)}
                         title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
-                        className="hidden items-center gap-1 rounded-md border border-slate-300 bg-slate-50 px-2 py-0.5 text-[12px] font-bold text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 lg:inline-flex"
+                        className="hidden h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-md border border-slate-300 bg-slate-50 px-2.5 text-[12px] font-bold leading-none text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 lg:inline-flex"
                       >
                         🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
                       </button>
@@ -2870,14 +2870,14 @@ function BoardingSheetSurface({
                           {seat.direction || `${grid.originName} - ${grid.destinationName}`}
                         </div>
 
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <div>
+                        <div className="flex flex-nowrap items-center justify-between gap-1.5">
+                          <div className="min-w-0 truncate">
                             <span className="italic text-[#777777]">Status:</span>{" "}
                             <span
                               className={cn(
-                                "font-extrabold",
+                                "inline-flex h-6 items-center justify-center whitespace-nowrap rounded px-1.5 text-[13px] font-extrabold leading-none",
                                 seat.status === "on_hold"
-                                  ? "rounded bg-amber-100 px-1.5 text-amber-900"
+                                  ? "border border-amber-300 bg-amber-100 text-amber-900"
                                   : "text-[#111111]"
                               )}
                             >
@@ -2885,7 +2885,7 @@ function BoardingSheetSurface({
                             </span>
                           </div>
                           {(seat.reservationNumber || seat.reservationUrl) && (
-                            <span className="hidden items-center gap-1 lg:inline-flex">
+                            <span className="hidden shrink-0 items-center gap-1 lg:inline-flex">
                               {seat.status === "on_hold" && (
                                 <button
                                   type="button"
@@ -2894,23 +2894,25 @@ function BoardingSheetSurface({
                                     openPayConfirm(seat, null);
                                   }}
                                   title="Mark ON_HOLD reservation as PAID on BookMeBus"
-                                  className="rounded-[3px] border border-[#d97706] bg-[#f59e0b] px-1.5 py-0.5 text-[11.5px] font-bold text-white hover:bg-[#d97706]"
+                                  className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[3px] border border-[#d97706] bg-[#f59e0b] px-2 text-[12px] font-bold leading-none text-white hover:bg-[#d97706]"
                                 >
                                   💳 Pay
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                disabled={printingSeatLabel === seat.label}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handlePrintButtonClick(seat);
-                                }}
-                                title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
-                                className="rounded-[3px] border border-[#cccccc] bg-[#f9f9f9] px-1.5 py-0.5 text-[11.5px] font-bold text-[#333333] hover:border-[#337ab7] hover:bg-[#eef6fc] hover:text-[#337ab7] disabled:opacity-50"
-                              >
-                                🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
-                              </button>
+                              {seat.status === "paid" && (
+                                <button
+                                  type="button"
+                                  disabled={printingSeatLabel === seat.label}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handlePrintButtonClick(seat);
+                                  }}
+                                  title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
+                                  className="inline-flex h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-[3px] border border-[#cccccc] bg-[#f9f9f9] px-2 text-[12px] font-bold leading-none text-[#333333] hover:border-[#337ab7] hover:bg-[#eef6fc] hover:text-[#337ab7] disabled:opacity-50"
+                                >
+                                  🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
+                                </button>
+                              )}
                             </span>
                           )}
                         </div>
@@ -3216,34 +3218,23 @@ function BoardingSheetSurface({
                           </td>
 
                           <td className="px-2.5 py-2 text-center align-top">
-                            <div className="flex flex-col items-center gap-1">
-                              <span
-                                className={cn(
-                                  "inline-block rounded px-2 py-0.5 text-[13px] font-extrabold uppercase",
-                                  seat.status === "paid"
-                                    ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
-                                    : seat.status === "on_hold"
-                                      ? "border border-amber-300 bg-amber-100 font-extrabold text-amber-900"
-                                      : "bg-slate-200 font-bold text-slate-700"
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              {seat.status === "on_hold" &&
+                                (seat.reservationNumber || seat.reservationUrl) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openPayConfirm(seat, null);
+                                    }}
+                                    title="Mark ON_HOLD reservation as PAID on BookMeBus"
+                                    className="hidden h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-amber-500 bg-amber-500 px-2 text-[12px] font-bold leading-none text-white hover:bg-amber-600 lg:inline-flex"
+                                  >
+                                    💳 Pay
+                                  </button>
                                 )}
-                              >
-                                {seat.reservationStatusText || seat.status}
-                              </span>
-                              {(seat.reservationNumber || seat.reservationUrl) && (
-                                <div className="hidden items-center gap-1 lg:inline-flex">
-                                  {seat.status === "on_hold" && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        openPayConfirm(seat, null);
-                                      }}
-                                      title="Mark ON_HOLD reservation as PAID on BookMeBus"
-                                      className="rounded border border-amber-400 bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-white hover:bg-amber-600"
-                                    >
-                                      💳 Pay
-                                    </button>
-                                  )}
+                              {seat.status === "paid" &&
+                                (seat.reservationNumber || seat.reservationUrl) && (
                                   <button
                                     type="button"
                                     disabled={printingSeatLabel === seat.label}
@@ -3252,12 +3243,23 @@ function BoardingSheetSurface({
                                       handlePrintButtonClick(seat);
                                     }}
                                     title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
-                                    className="rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[11px] font-bold text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
+                                    className="hidden h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-slate-50 px-2 text-[12px] font-bold leading-none text-slate-700 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50 lg:inline-flex"
                                   >
                                     🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
                                   </button>
-                                </div>
-                              )}
+                                )}
+                              <span
+                                className={cn(
+                                  "inline-flex h-6 shrink-0 items-center justify-center whitespace-nowrap rounded px-2 text-[12px] font-extrabold uppercase leading-none tracking-wide",
+                                  seat.status === "paid"
+                                    ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
+                                    : seat.status === "on_hold"
+                                      ? "border border-amber-300 bg-amber-100 text-amber-900"
+                                      : "bg-slate-200 font-bold text-slate-700"
+                                )}
+                              >
+                                {seat.reservationStatusText || seat.status}
+                              </span>
                             </div>
                           </td>
 
@@ -3663,11 +3665,11 @@ function BoardingSheetSurface({
                             />
                           </div>
 
-                          <div className="mt-auto flex flex-wrap items-center justify-between gap-1 border-t border-slate-100 pt-1.5 text-[12px]">
-                            <span className="shrink-0 text-slate-500">
+                          <div className="mt-auto flex flex-nowrap items-center justify-between gap-1.5 border-t border-slate-100 pt-1.5 text-[12px]">
+                            <span className="min-w-0 truncate text-slate-500">
                               {seat.direction || `${grid.originName} - ${grid.destinationName}`}
                             </span>
-                            <span className="flex flex-wrap items-center justify-end gap-1">
+                            <span className="flex shrink-0 items-center gap-1.5">
                               {seat.status === "on_hold" &&
                                 (seat.reservationNumber || seat.reservationUrl) && (
                                   <button
@@ -3677,32 +3679,33 @@ function BoardingSheetSurface({
                                       openPayConfirm(seat, null);
                                     }}
                                     title="Mark ON_HOLD reservation as PAID on BookMeBus"
-                                    className="relative z-20 inline-flex items-center gap-0.5 rounded border border-amber-400 bg-amber-500 px-1.5 py-0.5 text-[11.5px] font-bold leading-none text-white transition hover:bg-amber-600"
+                                    className="relative z-20 inline-flex h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-amber-500 bg-amber-500 px-2 text-[12px] font-bold leading-none text-white transition hover:bg-amber-600"
                                   >
                                     💳 Pay
                                   </button>
                                 )}
-                              {(seat.reservationNumber || seat.reservationUrl) && (
-                                <button
-                                  type="button"
-                                  disabled={printingSeatLabel === seat.label}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handlePrintButtonClick(seat);
-                                  }}
-                                  title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
-                                  className="relative z-20 inline-flex items-center gap-0.5 rounded border border-slate-300 bg-slate-50 px-1.5 py-0.5 text-[11.5px] font-bold leading-none text-slate-700 transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
-                                >
-                                  🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
-                                </button>
-                              )}
+                              {seat.status === "paid" &&
+                                (seat.reservationNumber || seat.reservationUrl) && (
+                                  <button
+                                    type="button"
+                                    disabled={printingSeatLabel === seat.label}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handlePrintButtonClick(seat);
+                                    }}
+                                    title="Click: Print original 80mm receipt • Double-click: 80mm Driver Print box"
+                                    className="relative z-20 inline-flex h-6 shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-slate-300 bg-slate-50 px-2 text-[12px] font-bold leading-none text-slate-700 transition hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-50"
+                                  >
+                                    🖨 {printingSeatLabel === seat.label ? "..." : "Print"}
+                                  </button>
+                                )}
                               <span
                                 className={cn(
-                                  "rounded px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-wide",
+                                  "inline-flex h-6 shrink-0 items-center justify-center whitespace-nowrap rounded px-2 text-[12px] font-extrabold uppercase leading-none tracking-wide",
                                   seat.status === "paid"
-                                    ? "border border-emerald-300 bg-emerald-100 font-extrabold text-emerald-900"
+                                    ? "border border-emerald-300 bg-emerald-100 text-emerald-900"
                                     : seat.status === "on_hold"
-                                      ? "border border-amber-300 bg-amber-100 font-extrabold text-amber-900"
+                                      ? "border border-amber-300 bg-amber-100 text-amber-900"
                                       : "bg-slate-200 font-bold text-slate-800"
                                 )}
                               >
@@ -3713,7 +3716,7 @@ function BoardingSheetSurface({
                                   href={seat.reservationUrl}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="relative z-20 font-semibold text-blue-600 hover:underline"
+                                  className="relative z-20 shrink-0 font-semibold text-blue-600 hover:underline"
                                   title="Open reservation on BookMeBus"
                                 >
                                   ↗

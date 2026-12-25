@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
+import { AgencyReportWorkspace } from "@/components/agency-report-workspace";
 import { BoardingWorkspace } from "@/components/boarding-workspace";
 import { BookingCard } from "@/components/booking-card";
 import { BookMeBusCard } from "@/components/bookmebus-card";
@@ -60,7 +61,9 @@ export function UnifiedDashboard({
   initialDbStats,
   initialTodayDates,
 }: UnifiedDashboardProps) {
-  const [activeTopView, setActiveTopView] = useState<"booking" | "boarding" | "voice">("booking");
+  const [activeTopView, setActiveTopView] = useState<
+    "booking" | "boarding" | "voice" | "agency_report"
+  >("booking");
   const [boardingNav, setBoardingNav] = useState(() => ({
     originId: 1,
     destinationId: 6,
@@ -1194,6 +1197,23 @@ export function UnifiedDashboard({
             >
               {activeTopView === "boarding" ? "✓ Boarding List" : "Boarding List"}
             </button>
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTopView((prev) =>
+                  prev === "agency_report" ? "booking" : "agency_report"
+                )
+              }
+              title="Toggle automated agency billing & table report"
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition",
+                activeTopView === "agency_report"
+                  ? "border-emerald-600 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                  : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950/90"
+              )}
+            >
+              {activeTopView === "agency_report" ? "✓ Agency Report" : "Agency Report"}
+            </button>
 
             {/* Neon DB Storage Meter + Manual Prune */}
             {dbStats?.configured && (
@@ -1296,6 +1316,12 @@ export function UnifiedDashboard({
             initialDestinationName={voiceNav.destinationName}
             initialDepartureTime={voiceNav.departureTime}
             initialPlateNumber={voiceNav.plateNumber}
+          />
+        ) : activeTopView === "agency_report" ? (
+          <AgencyReportWorkspace
+            embedded
+            onCloseEmbedded={() => setActiveTopView("booking")}
+            onExternalOpenLogin={openBmbLoginModal}
           />
         ) : (
           <div className="grid grid-cols-1 gap-5 md:grid-cols-12">
